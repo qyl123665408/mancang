@@ -1,0 +1,304 @@
+package com.mancang.shelf.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.File
+import java.util.UUID
+
+/**
+ * 图片文件存储：导入时把原图复制到应用独立存储（filesDir/library），另外生成轻量缩略图
+ * （filesDir/thumbs）和自定义封面（filesDir/covers）。删除相册原图不影响应用内阅读。
+ *
+ * 目录结构：
+ *   files/library/{uuid}.{jpg|png|webp}   原图
+ *   files/thumbs/{uuid}.jpg               缩略图（最长边 480px）
+ *   files/covers/cover_{id}.jpg           封面（最长边 1200px）
+ */
+class ImageStore(private val context: Context) {
+    val libraryDir = File(context.filesDir, "library")
+    val thumbDir = File(context.filesDir, "thumbs")
+    val coverDir = File(context.filesDir, "covers")
+    val restoreTmpDir = File(context.filesDir, "restore_tmp")
+
+    init {
+        listOf(libraryDir, thumbDir, coverDir).forEach { if (!it.exists()) it.mkdirs() }
+    }
+
+    fun pageFile(fileName: String): File = File(libraryDir, fileName)
+
+    fun thumbFile(fileName: String): File = File(thumbDir, thumbKey(fileName) + ".jpg")
+
+    fun coverFile(coverFileName: String): File = File(coverDir, coverFileName)
+
+    private fun thumbKey(fileName: String): String = fileName.substringBeforeLast('.')
+
+    private fun newName(prefix: String, ext: String): String =
+        prefix + UUID.randomUUID().toString().replace("-", "").take(16) + "." + ext
+
+    data class ImportedPage(val fileName: String, val originalName: String, val width: Int, val height: Int)
+
+    sealed interface ImportResult {
+        data class Ok(val page: ImportedPage) : ImportResult
+        data class Failed(val originalName: String, val reason: String) : ImportResult
+    }
+
+    private fun displayNameOf(uri: Uri): String {
+        try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) c.getString(idx)?.let { if (it.isNotBlank()) return it }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "image" } ?: "image"
+    }
+
+    private fun extForMime(mime: String?): String? = when (mime?.lowercase()) {
+        "image/jpeg", "image/jpg" -> "jpg"
+        "image/png" -> "png"
+        "image/webp" -> "webp"
+        else -> null
+    }
+
+    /**
+     * 从系统照片/文件选择器返回的 Uri 导入一张原图：
+     * 校验格式与可解码 → 检查剩余空间 → 复制到 library → 生成缩略图。
+     * 任何一步失败都会清理临时文件并返回失败原因，不会留下一半的数据。
+     */
+    fun importFromUri(uri: Uri): ImportResult {
+        val originalName = displayNameOf(uri)
+        var dest: File? = null
+        try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                return ImportResult.Failed(originalName, "不是有效的图片")
+            }
+            val ext = extForMime(bounds.outMimeType)
+                ?: return ImportResult.Failed(originalName, "不支持的格式（仅支持 JPG / PNG / 静态 WebP）")
+
+            val estimated = try {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
+            } catch (_: Exception) {
+                0L
+            }
+            // 预留 20MB 余量；空间不足时直接拒绝本次导入，不破坏已有漫画
+            if (context.filesDir.usableSpace < estimated + 20L * 1024 * 1024) {
+                return ImportResult.Failed(originalName, "存储空间不足")
+            }
+
+            val name = newName("", ext)
+            val file = File(libraryDir, name)
+            var copied = 0L
+            val input = context.contentResolver.openInputStream(uri)
+                ?: return ImportResult.Failed(originalName, "无法读取图片")
+            input.use { i -> file.outputStream().use { o -> copied = i.copyTo(o) } }
+            dest = file
+            if (copied <= 0L) {
+                file.delete()
+                return ImportResult.Failed(originalName, "读取到空文件")
+            }
+            // 生成缩略图的同时验证整张图片可以解码：损坏图片不会进入书架
+            if (!generateThumb(file, thumbFile(name))) {
+                file.delete()
+                return ImportResult.Failed(originalName, "图片已损坏或无法解码")
+            }
+            return ImportResult.Ok(ImportedPage(name, originalName, bounds.outWidth, bounds.outHeight))
+        } catch (e: Exception) {
+            dest?.delete()
+            return ImportResult.Failed(originalName, "导入失败：${e.message ?: "未知错误"}")
+        }
+    }
+
+    /** 读取图片宽高（仅解码头信息，不占内存）。 */
+    fun readBounds(file: File): Pair<Int, Int>? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) bounds.outWidth to bounds.outHeight else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** 生成最长边不超过 maxSize 的 JPEG 缩略图（透明 PNG 铺白底）。 */
+    fun generateThumb(src: File, dst: File, maxSize: Int = 480): Boolean {
+        var decoded: Bitmap? = null
+        var scaled: Bitmap? = null
+        var rgb: Bitmap? = null
+        return try {
+            val bounds = readBounds(src) ?: return false
+            val sample = calcSampleSize(bounds.first, bounds.second, maxSize)
+            decoded = BitmapFactory.decodeFile(
+                src.absolutePath,
+                BitmapFactory.Options().apply { inSampleSize = sample },
+            ) ?: return false
+            val scale = minOf(1f, maxSize.toFloat() / maxOf(decoded.width, decoded.height))
+            val w = (decoded.width * scale).toInt().coerceAtLeast(1)
+            val h = (decoded.height * scale).toInt().coerceAtLeast(1)
+            scaled = if (w != decoded.width || h != decoded.height) {
+                Bitmap.createScaledBitmap(decoded, w, h, true)
+            } else {
+                decoded
+            }
+            rgb = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(rgb)
+            canvas.drawColor(Color.WHITE)
+            canvas.drawBitmap(scaled, 0f, 0f, null)
+            dst.parentFile?.mkdirs()
+            dst.outputStream().use { out -> rgb.compress(Bitmap.CompressFormat.JPEG, 80, out) }
+            true
+        } catch (_: Throwable) {
+            dst.delete()
+            false
+        } finally {
+            runCatching { rgb?.recycle() }
+            if (scaled != null && scaled !== decoded) runCatching { scaled?.recycle() }
+            runCatching { decoded?.recycle() }
+        }
+    }
+
+    private fun calcSampleSize(w: Int, h: Int, maxSize: Int): Int {
+        var sample = 1
+        var longest = maxOf(w, h)
+        while (longest / 2 >= maxSize) {
+            sample *= 2
+            longest /= 2
+        }
+        return sample
+    }
+
+    /** 从选择器返回的 Uri 保存自定义封面（缩放至最长边 1200px 的 JPEG）。 */
+    fun saveCoverFromUri(uri: Uri): String? {
+        val dst = File(coverDir, newName("cover_", "jpg"))
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val sample = calcSampleSize(bounds.outWidth, bounds.outHeight, 1200)
+            val bmp = context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            } ?: return null
+            val ok = writeCoverBitmap(bmp, dst)
+            bmp.recycle()
+            if (ok) dst.name else {
+                dst.delete()
+                null
+            }
+        } catch (_: Throwable) {
+            dst.delete()
+            null
+        }
+    }
+
+    /** 把 library 里的某张漫画图片复制一份作为封面（原图之后被删除也不影响封面）。 */
+    fun saveCoverFromFile(src: File): String? {
+        if (!src.exists()) return null
+        val dst = File(coverDir, newName("cover_", "jpg"))
+        var bmp: Bitmap? = null
+        return try {
+            val bounds = readBounds(src) ?: return null
+            val sample = calcSampleSize(bounds.first, bounds.second, 1200)
+            bmp = BitmapFactory.decodeFile(
+                src.absolutePath,
+                BitmapFactory.Options().apply { inSampleSize = sample },
+            ) ?: return null
+            val ok = writeCoverBitmap(bmp, dst)
+            if (ok) dst.name else {
+                dst.delete()
+                null
+            }
+        } catch (_: Throwable) {
+            dst.delete()
+            null
+        } finally {
+            runCatching { bmp?.recycle() }
+        }
+    }
+
+    private fun writeCoverBitmap(bmp: Bitmap, dst: File): Boolean {
+        val rgb = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
+        return try {
+            val canvas = Canvas(rgb)
+            canvas.drawColor(Color.WHITE)
+            canvas.drawBitmap(bmp, 0f, 0f, null)
+            dst.parentFile?.mkdirs()
+            dst.outputStream().use { out -> rgb.compress(Bitmap.CompressFormat.JPEG, 88, out) }
+        } catch (_: Throwable) {
+            false
+        } finally {
+            runCatching { rgb.recycle() }
+        }
+    }
+
+    fun copyFile(src: File, dst: File): Boolean {
+        return try {
+            dst.parentFile?.mkdirs()
+            src.inputStream().use { i -> dst.outputStream().use { o -> i.copyTo(o) } }
+            true
+        } catch (_: Exception) {
+            dst.delete()
+            false
+        }
+    }
+
+    fun deleteCover(name: String?) {
+        if (!name.isNullOrEmpty()) File(coverDir, name).delete()
+    }
+
+    fun deletePageFiles(fileName: String) {
+        pageFile(fileName).delete()
+        thumbFile(fileName).delete()
+    }
+
+    data class StorageStats(
+        val pagesBytes: Long,
+        val thumbsBytes: Long,
+        val coversBytes: Long,
+        val usableBytes: Long,
+    ) {
+        val totalBytes: Long get() = pagesBytes + thumbsBytes + coversBytes
+    }
+
+    fun stats(): StorageStats = StorageStats(
+        pagesBytes = libraryDir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L,
+        thumbsBytes = thumbDir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L,
+        coversBytes = coverDir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L,
+        usableBytes = context.filesDir.usableSpace,
+    )
+
+    /**
+     * 清理数据库里已经没有记录的文件（异常中断可能留下孤立的导入文件），返回释放的字节数。
+     * referencedPages 包含回收站里尚未彻底删除的图片，所以回收站内容不受影响。
+     */
+    fun cleanupOrphans(referencedPages: Set<String>, referencedCovers: Set<String>): Long {
+        var freed = 0L
+        libraryDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name !in referencedPages) {
+                freed += f.length()
+                f.delete()
+            }
+        }
+        val pageKeys = referencedPages.map { thumbKey(it) }.toSet()
+        thumbDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.nameWithoutExtension !in pageKeys) {
+                freed += f.length()
+                f.delete()
+            }
+        }
+        coverDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name !in referencedCovers) {
+                freed += f.length()
+                f.delete()
+            }
+        }
+        return freed
+    }
+}

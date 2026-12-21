@@ -1,0 +1,289 @@
+package com.mancang.shelf.ui
+
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.mancang.shelf.data.ImageStore
+import com.mancang.shelf.data.LibraryRepository
+import com.mancang.shelf.data.PageDraftItem
+import com.mancang.shelf.util.NaturalOrder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** 图片管理页里的一张草稿图片。uid 是界面用的稳定 key（已有图片用数据库 ID，新图片用负数）。 */
+data class PageDraft(
+    val uid: Long,
+    val id: Long,
+    val fileName: String,
+    val originalName: String,
+    val width: Int,
+    val height: Int,
+) {
+    val isNew: Boolean get() = id == 0L
+}
+
+/**
+ * 图片管理页（编辑某一话）的状态机：
+ *  - 导入的新图片立刻复制到 library 目录，但在点「保存」之前不写入数据库；
+ *  - 取消修改时删除本次新导入的文件，已有数据完全不受影响；
+ *  - 保存时才把顺序、标题、封面、删除项一次性写进数据库。
+ */
+class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
+    private val store: ImageStore get() = repo.imageStore
+
+    var chapterId by mutableStateOf(0L); private set
+    var comicId by mutableStateOf(0L); private set
+    var title by mutableStateOf(""); private set
+    var loaded by mutableStateOf(false); private set
+    var missing by mutableStateOf(false); private set
+    var busy by mutableStateOf(false); private set
+    var saved by mutableStateOf(false); private set
+
+    /** 本次编辑中「设为封面」选中的图片文件名；保存生效。 */
+    var coverSourceFile by mutableStateOf<String?>(null); private set
+
+    val drafts = mutableStateListOf<PageDraft>()
+
+    /** 一次性提示消息（Snackbar）。 */
+    var message by mutableStateOf<String?>(null); private set
+
+    private var originalTitle = ""
+    private var initialSnapshot: List<Triple<Long, String, String>> = emptyList()
+    private var initialIds: List<Long> = emptyList()
+    private val newFiles = ArrayList<String>()
+    private val obsoleteFiles = ArrayList<String>()
+    private var nextNegUid = -1L
+
+    fun consumeMessage() {
+        message = null
+    }
+
+    fun updateTitle(value: String) {
+        title = value
+    }
+
+    val isDirty: Boolean
+        get() = loaded && (
+            title != originalTitle ||
+                coverSourceFile != null ||
+                drafts.map { Triple(it.id, it.fileName, it.originalName) } != initialSnapshot
+            )
+
+    fun open(chapterId: Long) {
+        if (loaded && this.chapterId == chapterId) return
+        discardNewFiles()
+        resetState()
+        this.chapterId = chapterId
+        viewModelScope.launch {
+            val chapter = repo.getChapter(chapterId)
+            if (chapter == null) {
+                missing = true
+                loaded = true
+                return@launch
+            }
+            comicId = chapter.comicId
+            title = chapter.title
+            originalTitle = chapter.title
+            val pages = withContext(Dispatchers.IO) { repo.listPages(chapterId) }
+            drafts.clear()
+            pages.forEach {
+                drafts.add(
+                    PageDraft(
+                        uid = it.id,
+                        id = it.id,
+                        fileName = it.fileName,
+                        originalName = it.originalName,
+                        width = it.width,
+                        height = it.height,
+                    )
+                )
+            }
+            initialIds = pages.map { it.id }
+            initialSnapshot = drafts.map { Triple(it.id, it.fileName, it.originalName) }
+            loaded = true
+        }
+    }
+
+    private fun resetState() {
+        drafts.clear()
+        title = ""
+        originalTitle = ""
+        coverSourceFile = null
+        loaded = false
+        missing = false
+        busy = false
+        saved = false
+        message = null
+        initialSnapshot = emptyList()
+        initialIds = emptyList()
+        newFiles.clear()
+        obsoleteFiles.clear()
+        nextNegUid = -1L
+    }
+
+    private fun discardNewFiles() {
+        newFiles.forEach { name -> store.deletePageFiles(name) }
+        newFiles.clear()
+    }
+
+    fun indexOfUid(uid: Long): Int = drafts.indexOfFirst { it.uid == uid }
+
+    /**
+     * 导入图片：insertAfterUid 为 null 时追加到末尾，否则插入到指定图片之后。
+     * 导入在 IO 线程完成，失败的图片不会留下任何文件，并汇总提示原因。
+     */
+    fun importImages(uris: List<Uri>, insertAfterUid: Long? = null, insertAtHead: Boolean = false) {
+        if (uris.isEmpty() || busy) return
+        busy = true
+        viewModelScope.launch {
+            val (imported, failed) = withContext(Dispatchers.IO) {
+                val ok = ArrayList<ImageStore.ImportedPage>()
+                val bad = ArrayList<String>()
+                uris.forEach { uri ->
+                    when (val r = store.importFromUri(uri)) {
+                        is ImageStore.ImportResult.Ok -> ok.add(r.page)
+                        is ImageStore.ImportResult.Failed -> bad.add("${r.originalName}（${r.reason}）")
+                    }
+                }
+                ok to bad
+            }
+            if (imported.isNotEmpty()) {
+                val newDrafts = imported.map {
+                    PageDraft(uid = nextNegUid--, id = 0L, fileName = it.fileName, originalName = it.originalName, width = it.width, height = it.height)
+                }
+                newDrafts.forEach { newFiles.add(it.fileName) }
+                if (insertAtHead) {
+                    drafts.addAll(0, newDrafts)
+                } else if (insertAfterUid == null) {
+                    drafts.addAll(newDrafts)
+                } else {
+                    val idx = drafts.indexOfFirst { it.uid == insertAfterUid }
+                    var pos = if (idx >= 0) idx + 1 else drafts.size
+                    newDrafts.forEach { drafts.add(pos++, it) }
+                }
+            }
+            busy = false
+            message = when {
+                failed.isNotEmpty() && failed.size <= 3 -> "有 ${failed.size} 张图片未导入：${failed.joinToString("；")}"
+                failed.isNotEmpty() -> "有 ${failed.size} 张图片未导入（格式不支持、已损坏或空间不足）"
+                imported.isNotEmpty() -> "已导入 ${imported.size} 张图片"
+                else -> null
+            }
+        }
+    }
+
+    /** 替换某一张图片：保留原位置，只更换图片内容。 */
+    fun replaceImage(uid: Long, uri: Uri) {
+        val idx = drafts.indexOfFirst { it.uid == uid }
+        if (idx < 0 || busy) return
+        busy = true
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { store.importFromUri(uri) }
+            busy = false
+            when (result) {
+                is ImageStore.ImportResult.Ok -> {
+                    val old = drafts[idx]
+                    if (old.isNew) {
+                        // 旧图也是本次新导入的：直接删掉，不进入保存流程
+                        store.deletePageFiles(old.fileName)
+                        newFiles.remove(old.fileName)
+                    } else {
+                        obsoleteFiles.add(old.fileName)
+                    }
+                    newFiles.add(result.page.fileName)
+                    if (coverSourceFile == old.fileName) coverSourceFile = result.page.fileName
+                    drafts[idx] = old.copy(
+                        fileName = result.page.fileName,
+                        originalName = result.page.originalName,
+                        width = result.page.width,
+                        height = result.page.height,
+                    )
+                    message = "已替换图片"
+                }
+                is ImageStore.ImportResult.Failed -> message = "替换失败：${result.reason}"
+            }
+        }
+    }
+
+    /** 从草稿里移除若干图片。已有图片会在保存时进入回收站；新导入的图片立即删除文件。 */
+    fun removeDrafts(uids: Collection<Long>) {
+        val set = uids.toSet()
+        val toRemove = drafts.filter { it.uid in set }
+        toRemove.forEach { d ->
+            if (d.isNew) {
+                store.deletePageFiles(d.fileName)
+                newFiles.remove(d.fileName)
+            }
+            if (coverSourceFile == d.fileName) coverSourceFile = null
+        }
+        drafts.removeAll { it.uid in set }
+    }
+
+    fun move(from: Int, to: Int) {
+        if (from == to || from !in drafts.indices || to !in drafts.indices) return
+        drafts.add(to, drafts.removeAt(from))
+    }
+
+    /** 按原始文件名自然排序（保证 2 排在 10 前面）。 */
+    fun sortByFileName() {
+        if (drafts.isEmpty()) return
+        val sorted = drafts.sortedWith(compareBy(NaturalOrder) { it.originalName.ifBlank { it.fileName } })
+        drafts.clear()
+        drafts.addAll(sorted)
+        message = "已按文件名自然排序"
+    }
+
+    fun reverse() {
+        if (drafts.size < 2) return
+        drafts.reverse()
+        message = "已反转图片顺序"
+    }
+
+    fun setCover(uid: Long) {
+        val d = drafts.firstOrNull { it.uid == uid } ?: return
+        coverSourceFile = d.fileName
+        message = "保存后会把这张图设为漫画封面"
+    }
+
+    /** 保存：写入数据库，删除被替换掉的旧文件，然后回调 onDone（界面返回）。 */
+    fun save(onDone: () -> Unit) {
+        if (busy) return
+        busy = true
+        val idNow = chapterId
+        viewModelScope.launch {
+            val items = drafts.map { PageDraftItem(it.id, it.fileName, it.originalName, it.width, it.height) }
+            val remainingIds = drafts.map { it.id }.filter { it != 0L }.toSet()
+            val removedIds = initialIds.filter { it !in remainingIds }
+            val cover = coverSourceFile?.takeIf { f -> drafts.any { it.fileName == f } }
+            val obsolete = obsoleteFiles.toList()
+            val ok = runCatching {
+                withContext(Dispatchers.IO) {
+                    repo.saveChapterEdit(idNow, title, items, removedIds, cover, obsolete)
+                }
+            }.isSuccess
+            if (!ok) {
+                busy = false
+                message = "保存失败，请重试"
+                return@launch
+            }
+            newFiles.clear()
+            obsoleteFiles.clear()
+            originalTitle = title.trim()
+            coverSourceFile = null
+            busy = false
+            saved = true
+            onDone()
+        }
+    }
+
+    /** 放弃修改：删除本次新导入的所有文件并清空状态。 */
+    fun discard() {
+        discardNewFiles()
+        resetState()
+    }
+}
