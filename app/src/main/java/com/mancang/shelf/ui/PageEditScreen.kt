@@ -7,7 +7,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -330,12 +329,6 @@ fun PageEditScreen(
                                                 menuUid = d.uid
                                             }
                                         },
-                                        onLongClick = {
-                                            if (!selecting) {
-                                                selecting = true
-                                                selected = setOf(d.uid)
-                                            }
-                                        },
                                     )
                                 }
                             }
@@ -429,7 +422,6 @@ private fun PageTile(
     isCover: Boolean,
     dragHandle: Modifier,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(10.dp)
     val borderColor = when {
@@ -443,7 +435,7 @@ private fun PageTile(
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .border(if (selected) 2.dp else 0.dp, borderColor, shape)
             .then(dragHandle)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            .clickable(onClick = onClick),
     ) {
         AsyncImage(
             model = ImageRequest.Builder(LocalContext.current).data(thumbFile).crossfade(true).build(),

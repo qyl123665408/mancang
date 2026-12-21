@@ -306,7 +306,11 @@ fun DetailScreen(
                             menuExpanded = menuChapterId == item.chapter.id,
                             onMenuClick = { menuChapterId = if (menuChapterId == item.chapter.id) null else item.chapter.id },
                             onDismissMenu = { menuChapterId = null },
-                            onOpen = { onOpenReader(item.chapter.id) },
+                            onOpen = {
+                                // 还没有图片的章节直接进入图片管理；有图片的进入阅读页
+                                if (item.pageCount == 0) onOpenChapter(item.chapter.id) else onOpenReader(item.chapter.id)
+                            },
+                            onEdit = { menuChapterId = null; onOpenChapter(item.chapter.id) },
                             onRename = { menuChapterId = null; showRenameChapter = item },
                             onDelete = { menuChapterId = null; showDeleteChapter = item },
                         )
@@ -408,6 +412,7 @@ private fun ChapterRow(
     onMenuClick: () -> Unit,
     onDismissMenu: () -> Unit,
     onOpen: () -> Unit,
+    onEdit: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -459,6 +464,7 @@ private fun ChapterRow(
                     Icon(Icons.Default.MoreVert, "更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = onDismissMenu) {
+                    DropdownMenuItem(text = { Text("编辑图片与标题") }, onClick = onEdit)
                     DropdownMenuItem(text = { Text("重命名") }, onClick = onRename)
                     DropdownMenuItem(text = { Text("删除", color = MaterialTheme.colorScheme.error) }, onClick = onDelete)
                 }

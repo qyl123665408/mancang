@@ -22,8 +22,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -68,6 +71,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -181,6 +185,15 @@ private fun ReaderContent(
     val chapterIdx = chapters.indexOfFirst { it.id == chapterId }
     val prevChapter = chapters.getOrNull(chapterIdx - 1)
     val nextChapter = chapters.getOrNull(chapterIdx + 1)
+
+    // 进入阅读页时系统栏是可见的，记下此时的状态栏/导航栏高度。
+    // 之后切换沉浸模式时（隐藏再显示系统栏）部分系统不会重新上报 inset，
+    // 操作栏使用这里记下的固定内边距，保证不会和状态栏/导航栏重叠。
+    val density = LocalDensity.current
+    val statusBarInsets = WindowInsets.statusBars
+    val navBarInsets = WindowInsets.navigationBars
+    val barTopInset = remember { statusBarInsets.getTop(density) }
+    val barBottomInset = remember { navBarInsets.getBottom(density) }
 
     // 沉浸式：操作栏显示时显示系统栏，隐藏时进入全屏（从边缘滑动可临时呼出）
     DisposableEffect(uiVisible) {
@@ -327,7 +340,7 @@ private fun ReaderContent(
         // 顶部操作栏
         AnimatedVisibility(visible = uiVisible, modifier = Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
             Row(
-                Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.72f)).statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
+                Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.72f)).padding(top = with(density) { barTopInset.toDp() }).padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "返回", tint = Color.White) }
@@ -353,7 +366,7 @@ private fun ReaderContent(
         // 底部进度条
         AnimatedVisibility(visible = uiVisible, modifier = Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
             Column(
-                Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.72f)).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.72f)).padding(bottom = with(density) { barBottomInset.toDp() }).padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
                 val sliderPos = if (sliderValue >= 0f) sliderValue else currentIndex.toFloat()
                 Row(verticalAlignment = Alignment.CenterVertically) {
