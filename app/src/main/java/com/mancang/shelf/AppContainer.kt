@@ -6,13 +6,17 @@ import com.mancang.shelf.data.AppDatabase
 import com.mancang.shelf.data.BackupManager
 import com.mancang.shelf.data.ImageStore
 import com.mancang.shelf.data.LibraryRepository
+import com.mancang.shelf.data.UpdateManager
+import com.mancang.shelf.data.UserPreferences
 
-/** 全局依赖容器：数据库、图片存储、书架仓库与备份管理。 */
+/** 全局依赖容器：数据库、图片存储、用户偏好、仓库、备份管理与更新检查。 */
 class AppContainer(context: Context) {
     val db: AppDatabase = AppDatabase.get(context)
     val imageStore: ImageStore = ImageStore(context)
-    val repo: LibraryRepository = LibraryRepository(db, imageStore)
-    val backup: BackupManager = BackupManager(db, imageStore)
+    val prefs: UserPreferences = UserPreferences(context)
+    val repo: LibraryRepository = LibraryRepository(db, imageStore, prefs)
+    val backup: BackupManager = BackupManager(db, imageStore, prefs)
+    val updateManager: UpdateManager = UpdateManager(context, prefs)
 }
 
 class MancangApp : Application() {

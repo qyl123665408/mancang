@@ -1,182 +1,190 @@
-# 漫藏 · Mancang
+# 漫藏（Mancang）
 
-私人离线漫画书架 App（Android 原生）。导入本机图片，按 **漫画 → 章节 → 图片** 三级整理，自由拖动排序、条漫沉浸式阅读、整库备份恢复。
+一款**本地优先**的 Android 离线漫画书架与阅读器：把本机图片整理成「漫画 → 章节 → 图片」，在书架里分类阅读，支持阅读位置精确恢复、阅读状态、长图阅读、备份恢复、读者/作者双模式。所有漫画、图片、进度都保存在应用私有目录，不联网也能完整使用；唯一的联网行为是「检查更新」访问 GitHub Releases 公开接口。
 
-- **完全离线**：Manifest 不申请 `INTERNET` 权限，没有账号、没有服务器，所有数据只保存在本机应用存储。
-- **技术栈**：Kotlin + Jetpack Compose (Material 3) + Room + Coil + Reorderable + kotlinx.serialization。
-- **系统要求**：Android 8.0+（minSdk 26，targetSdk 34）。
+> 当前版本 **v2.0.0**（versionCode 2）· 包名 `com.mancang.shelf` · 与原 v1.0.0 使用同一签名证书，可直接覆盖升级，数据自动迁移。
 
-## 下载安装
+---
 
-| 文件 | 说明 |
+## 下载
+
+| 版本 | 文件 | 大小 | SHA-256 |
+|---|---|---|---|
+| **v2.0.0（最新）** | [`release/mancang-v2.0.0.apk`](release/mancang-v2.0.0.apk) | 2,106,030 字节 | `4d836e58227bb288e7261d5bd021b84dd44bc21b42c8dfccbaf08b29f5c9dd19` |
+| v1.0.0 | [`release/mancang-v1.0.0.apk`](release/mancang-v1.0.0.apk) | 2,032,450 字节 | `165239255a3fd78704c868ecb8b2503986601d07061c9055ba6abfa4c6517e5a` |
+
+- 校验文件：[`release/SHA256SUMS.txt`](release/SHA256SUMS.txt)（`sha256sum -c SHA256SUMS.txt`）。
+- 每个正式版本也会发布在 GitHub Releases 页面（附 APK 与 `SHA256SUMS.txt`）。
+- 系统要求：Android 8.0（API 26）及以上；已在 Android 16（API 36）平板联想 TB321FU 上实测。
+- 签名证书 SHA-256 指纹：`603992deaa338b9583c5cfcf4481d075206601c264af8203bcd87aadcd6ff90b`（v1、v2 相同）。
+
+---
+
+## v2.0.0 更新内容（按 `ProjectPlan/projectplan2.0.txt` 落地）
+
+**界面与导航**
+- 底部三栏导航：**全部漫画 / 我的书架 / 我的**；从详情、阅读、设置返回时仍停留在原来的栏。
+- 全新「全部漫画」：三列封面网格、书名/简介搜索、作者模式下的「＋ 新建」与长按封面拖动排序。
+- 全新「我的书架」：顶部「继续阅读」卡片、三种排序（最近阅读 / 书名 / 作者设定顺序）、「管理」模式移出书架（只取消关联，作品与记录保留）。
+- 全新「我的」：读者/作者模式卡片、阅读设置、数据管理、关于与更新、阅读记录列表。
+
+**详情页重构**
+- 顶部约 40% 屏高的大图：同一张图「裁切模糊背景 + 完整前景」两层显示并底部渐隐，点击全屏查看；回退顺序 **详情大图 → 书架封面 → 第一话首图 → 占位**。
+- 双等宽按钮：「加入书架 / ✓ 已加入书架」（再次点击需确认移出）与「立即阅读 / 继续阅读」（无可读章节置灰）。
+- 简介 5 行折叠/展开（保留换行）、最新章节行、带缩略图的章节目录：正倒序、章节名搜索、阅读状态徽标（未读 / 阅读中 / 已读）、定位上次阅读；空章节提示「该话暂无内容」不跳转。
+- 作者模式：拖柄 ☰ 拖动章节排序、行尾 ⋮（编辑章节与图片 / 重命名 / 删除）、「＋ 添加话」、顶栏 ⋮（编辑漫画 / 导出这本书 ZIP / 删除漫画进回收站）。
+
+**双封面与作者编辑页**
+- 漫画新增「详情大图」字段，与「书架封面」互不影响：编辑页分别预览/更换/移除；不设置详情大图时自动回退到书架封面等。
+- 「编辑漫画」页（新建/编辑共用）：封面草稿状态（保留 / 移除 / 已选新图）、名称必填校验、简介、**预览详情页（草稿）**、未保存返回二次确认、保存后详情页自动刷新而书架封面不变。
+
+**读者模式 / 作者模式**
+- 默认读者模式：只有搜索、书架、阅读与个人设置，所有编辑入口隐藏。
+- 切到作者模式后出现新建、拖动排序、编辑、回收站等入口；切回读者模式时自动退出仅作者可用的页面。
+- 权限三层守卫：界面隐藏、导航拦截（`push` 只放行 `authorOnly` 页面）、业务层 `LibraryRepository.requireAuthor()`（含备份导出/恢复）。
+
+**阅读页升级**
+- **精确阅读位置恢复**：进度记录到「第几张 + 页内比例」，重进章节回到上次停住的位置（长图分区也能定位）。
+- **阅读状态**：打开章节标「阅读中」，读到最后一页或滚到底且最后一页可见时自动标「已读」。
+- **长图分区解码**：高度超过宽度 2.5 倍的长图按约 1.5 倍宽高的分段用 `BitmapRegionDecoder` 只解码可见区域，分段之间无缝衔接。
+- 按屏幕尺寸加载普通页（不再整张原图解码）；保留 1.0 的双击放大/双指缩放/进度条/目录 Sheet/话末卡片。
+- 页与页之间留 4dp 缝隙，露出「阅读背景色」（纯黑背景下不可见；同一张长图的分区之间无缝）。
+
+**我的 · 阅读设置 · 数据管理 · 关于与更新**
+- 阅读设置：阅读背景（纯黑 / 深灰 / 暖白）、进入阅读页默认全屏、外观主题（跟随系统 / 浅色 / 深色），即时生效并持久化。
+- 数据管理（作者模式，读者模式下显示 🔒 锁定说明）：备份整个书架、从备份恢复、存储统计（原图 / 缩略图 / 封面详情大图 / 合计 / 设备可用空间）、清理孤立文件、回收站（恢复 / 彻底删除 / 清空）。
+- 关于与更新：动态读取版本号、自动检查更新开关（默认关，开启后最多每 24 小时检查一次）、立即检查更新（已是最新 / 发现新版本→打开 GitHub 发布页 / 失败原因提示）、隐私说明、开源致谢。
+- 更新检查只读访问 `api.github.com/repos/qyl123665408/mancang/releases/latest`；8 秒超时；404 视为「还没有正式版本」；403/429 提示限流；应用内不下载、不安装 APK。
+
+**数据与备份**
+- 数据库升级到 version 2，自动迁移 1→2：现有漫画全部加入书架，原有阅读进度映射为「阅读中」；新增 `shelf_members`、`chapter_read_state` 两张表，`comics` 加 `detailCoverFileName`，`progress` 加 `pageOffsetRatio`。
+- 备份格式 schema = 2：新增书架/已读状态/详情大图/页内比例等字段；导出前检查每个引用的文件是否存在（缺文件直接失败，不再误报成功）；恢复前先校验 ZIP 内全部清单与引用文件再写入；**兼容导入 v1（schema 1）备份**。
+
+**修复的 v1 遗留缺陷（计划书 P0）**
+- 图片管理：替换后的已有图片再被删除时，原图不再被误删，回收站可正常恢复；放弃/退出后仍在跑的异步导入不再改写草稿。
+- 恢复备份前先校验，失败不落库；正式发布包禁止回退到调试签名（缺签名直接构建失败）。
+- 详情页不再有固定 600ms 等待；单本详情独立查询、章节列表一条 SQL 带出封面与阅读状态；空章节不再错误跳转。
+- 设置/关于页版本号动态读取 `BuildConfig.VERSION_NAME`，不再写死。
+- 真机测试中额外发现并修复：手动检查更新在主线程发起网络请求会失败（已改到 IO 线程并区分 HTTP 403/429 限流提示）；长图分支下章节「已读」判定、页间背景色不可见、底部栏返回被重置、读者点击数据管理无反应等。
+
+完整变更、代码位置与验证记录见 [`代码说明与功能文档.md`](代码说明与功能文档.md)。
+
+---
+
+## 功能总览（按页面）
+
+| 页面 | 能做什么 |
 |---|---|
-| [`release/mancang-v1.0.0.apk`](release/mancang-v1.0.0.apk) | 已用发布密钥签名的正式安装包（约 1.94 MB，2,032,450 字节） |
+| 全部漫画 | 浏览所有漫画；搜索书名/简介；作者可新建漫画、长按封面拖动调整原始顺序 |
+| 我的书架 | 继续阅读卡片；按最近阅读/书名/作者设定顺序排序；管理模式移出书架 |
+| 漫画详情 | 详情大图（点击全屏）、加入/移出书架、立即阅读/继续阅读、简介折叠、最新章节、章节目录（搜索/正倒序/状态/定位上次阅读/拖拽排序/重命名/删除/添加话）、导出单本 ZIP、删除漫画 |
+| 阅读页 | 竖屏连续滚动阅读、双击放大、双指缩放、进度条、目录跳转、上一话/下一话、精确恢复、长图分区、自动标已读 |
+| 编辑漫画（作者） | 设置书架封面与详情大图、名称、简介；保存前可预览详情页草稿 |
+| 图片管理（作者） | 批量导入图片、追加/插入/替换/删除/排序（拖动、按文件名自然排序、反转）、设为封面、整话预览；保存前不落库，取消自动清理新导入文件 |
+| 我的 | 切换读者/作者模式、进入阅读设置/数据管理/关于与更新、查看阅读记录并继续阅读 |
+| 阅读设置 | 阅读背景色、默认全屏、外观主题 |
+| 数据管理 | 存储统计、清理孤立文件、备份/恢复、回收站入口（读者模式锁定） |
+| 关于与更新 | 版本信息、自动/手动检查更新、发布页链接、隐私说明、开源致谢 |
+| 回收站 | 已删除漫画/章节/图片保留 30 天：恢复、彻底删除、清空；启动时自动清理过期项 |
 
-- 包名 `com.mancang.shelf`，版本 1.0.0，SHA-256 见 [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt)（`165239255a3fd78704c868ecb8b2503986601d07061c9055ba6abfa4c6517e5a`）。
-- 把 APK 传到手机，允许「安装未知来源应用」后安装即可；首次启动书架为空，点右下角「新建」创建第一本漫画。
+---
 
-![应用图标](docs/icon.png)
+## 数据与隐私
 
-## 功能
+- 数据全部在本机应用私有目录：`databases/mancang.db` + `files/library`（原图）、`files/thumbs`（缩略图）、`files/covers`（书架封面 `cover_*` 与详情大图 `detail_*`）。
+- 不申请存储权限（图片通过系统文档选择器导入），不参与系统云备份；除「检查更新」外没有任何联网行为，也不会上传任何漫画或阅读数据。
+- AndroidManifest 只声明 `INTERNET` 一个权限，用于访问 GitHub Releases 公开接口。
 
-### 1. 首页 · 我的书架
-- 「继续阅读」卡片：显示最近阅读的漫画、章节与进度百分比，一点续读。
-- 3 列漫画封面网格：**长按拖动**调整漫画顺序（保存到数据库）；点右上角「管理」进入管理模式。
-- 搜索（书名 / 简介）、新建漫画（书名、简介、封面可留空）。
-- 管理：重命名 / 编辑简介、更换封面、删除漫画（进回收站）。
-
-### 2. 漫画详情 · 章节管理
-- 展示封面、书名、共 N 话、更新至第几话、简介与「继续阅读 / 开始阅读」。
-- 「＋ 添加话」自动生成中文默认标题（第一话、第二话…），允许重命名。
-- 章节行点击：有图片的章节进入阅读页；还没有图片的章节直接进入图片管理。整行点击阅读，左侧 **☰ 长按拖动**调整顺序；支持正序 / 倒序查看（倒序时保留原始阅读顺序，不触发拖动）。
-- 每话 ⋮ 菜单：编辑图片与标题（进入图片管理）、重命名、删除（进回收站）。
-- 「编辑」菜单：编辑信息、更换封面、导出本漫画（ZIP 备份）、删除漫画。
-
-### 3. 图片管理 · 核心编辑
-- 批量导入：系统多选选择器一次选多张图片，按顺序追加；导入时显示进度。
-- **长按拖动**调整顺序（靠边自动滚动）；显示序号、封面标记、「新」标记。
-- 单击图片：预览 / 在前面插入 / 在后面插入 / 替换（保留位置）/ 设为漫画封面 / 删除。
-- 多选批量删除；「文件名排序」按自然顺序（2 排在 10 前面）；「反转顺序」；「预览」按草稿顺序整话条漫预览。
-- **保存才生效**：标题、顺序、新增、删除、封面在点「保存」后一次写入；返回时有未保存修改会确认，放弃会清理本次新导入的文件。
-
-### 4. 阅读页 · 沉浸式条漫
-- 图片按屏幕宽度自适应、保持原始比例，根据记录的宽高提前占位避免跳动；同一话内连续滚动。
-- 点击屏幕显示 / 隐藏操作栏（同时切换系统状态栏）；支持**双指缩放（1–4x）、放大后拖动、双击放大/还原**。
-- 顶部显示章节名与页码，底部进度条可拖动快速定位；顶部目录按钮可跳转任意话。
-- 滑到话末显示「本话阅读结束 · 上一话 / 目录 / 下一话」，**停留等待手动点击**，不会自动跳转。
-- 自动记忆阅读位置（图片 ID + 位置提示）：前面插入图片后仍定位到原来那张；那张被删除则落到相邻图片。
-
-### 5. 回收站 · 备份恢复 · 设置
-- **回收站**：删除的漫画 / 章节 / 图片保留 30 天，可逐项恢复或彻底删除，也可一键清空；过期内容启动时自动清理。
-- **备份**：把整个书架（原图、封面、章节、顺序、阅读进度）导出为 ZIP；支持从 ZIP 追加恢复到当前书架，校验失败自动回滚。
-- **设置**：跟随系统 / 浅色 / 深色主题；存储占用统计（原图、缩略图、封面、可用空间）；清理孤立文件；关于与开源致谢。
-
-## 数据保存
-
-- 数据库：Room（`mancang.db`），四类核心记录 `comics / chapters / pages / progress`，每本漫画、每话、每张图都有独立 ID 与 `sortOrder`，删除为软删除（`deletedAt`）。
-- 文件：导入时把原图复制到应用私有目录 `files/library`，同时生成轻量缩略图 `files/thumbs`；封面 `files/covers`。删除相册原图不影响应用内阅读，应用内删除也不影响相册原图。
-- 支持的图片：JPG / JPEG / PNG / 静态 WebP。导入前检查剩余空间，失败不会留下半成品。
-- 应用存储会随卸载清除，**换机或卸载前请先在「设置 → 备份整个书架」导出 ZIP**。
-
-## 备份格式
+## 备份文件（ZIP）格式
 
 ```
-书架备份.zip
-├── manifest.json     清单：app/schema/exportedAt/comics[chapters[pages], progress]
-├── files/<fileName>  原图
-└── covers/<name>     封面（缩略图不打包，恢复时由原图重建）
+manifest.json         schema=2：导出时间、漫画（含 inShelf/detailCoverFileName）、章节（含 readState）、图片、进度（含 chapterIndex/pageIndex/pageOffsetRatio）
+files/<文件名>        被引用的原图
+covers/<文件名>       书架封面与详情大图
 ```
 
-恢复流程：解压到临时目录 → 校验 `manifest.json`（`app == mancang`、`schema == 1`）→ 检查空间 → 事务写入数据库并复制文件、重建缩略图 → 任一步失败回滚并删除已复制文件。
+- 导出：`BackupManager.export(comicIds: List<Long>?, out)`；`comicIds = null` 表示整个书架，传入 ID 列表表示单本导出。任一引用文件缺失即失败并列出缺失文件名。
+- 恢复：`BackupManager.restore(input)` 先把清单与所有引用文件完整校验通过，再在单个事务中写入；文末列出失败原因，不产生半成品数据。恢复进来的漫画默认加入书架。
+- v1（schema 1）备份可直接导入：缺少的 `inShelf` 按加入书架处理，`readState` 按未读、`pageOffsetRatio` 按 0、`detailCoverFileName` 为空。
 
-## 从源码构建
+## 从 v1.0.0 升级
 
-环境：JDK 17、Android SDK（platform 34、build-tools 34.x）。
+直接覆盖安装 `mancang-v2.0.0.apk`（同签名），首次启动自动执行 Room 迁移 1→2，原有漫画、章节、图片、书架封面和阅读进度全部保留；原进度会以「阅读中」出现在对应章节上，原漫画自动进入「我的书架」。
 
-```bash
-# 1) 配置 SDK 路径
-echo "sdk.dir=/path/to/AndroidSdk" > local.properties
+---
 
-# 2) 构建 Debug
-./gradlew :app:assembleDebug
+## 技术栈
 
-# 3) 运行 JVM 单元测试
-./gradlew :app:testDebugUnitTest
-
-# 4) 构建 Release（正式签名）
-#    在项目根目录创建 keystore.properties（已被 .gitignore 忽略）：
-#    storeFile=keystore/mancang-release.jks
-#    storePassword=******
-#    keyAlias=mancang
-#    keyPassword=******
-./gradlew :app:assembleRelease
-```
-
-- 若项目路径包含中文/非 ASCII 字符，`gradle.properties` 已开启 `android.overridePathCheck=true`（AGP 实验选项，仅影响路径校验）。
-- 没有 `keystore.properties` 时 Release 会回退到 debug 签名，仅供本地验证，不要用于分发。
+Kotlin 2.0.21 · Jetpack Compose（BOM 2024.06.00，Material 3）· Navigation 用轻量自研返回栈 · Room 2.6.1（KSP）· Coil 2.7.0 · Reorderable 2.3.3 · kotlinx-serialization-json 1.7.3 · Coroutines 1.8.1 · Lifecycle 2.7.0 · AGP 8.2.2 · Gradle 8.3 · JDK 17 · compileSdk/targetSdk 34 · minSdk 26。
 
 ## 工程结构
 
 ```
 app/src/main/java/com/mancang/shelf/
-├── AppContainer.kt           全局依赖容器（db / imageStore / repo / backup）
-├── MainActivity.kt           入口：enableEdgeToEdge + ManCangRoot
-├── data/
-│   ├── Entities.kt           漫画、章节、图片、进度实体与展示模型
-│   ├── Daos.kt               Room DAO（含回收站、继续阅读查询）
-│   ├── AppDatabase.kt        Room 数据库 v1
-│   ├── ImageStore.kt         原图/缩略图/封面存储、导入校验、空间检查、孤立文件清理
-│   ├── LibraryRepository.kt  全部业务操作：三级管理、进度定位、回收站、清理
-│   └── BackupManager.kt      ZIP 导出 / 校验 / 事务恢复与回滚
-├── util/
-│   ├── NaturalOrder.kt       自然排序（移植自 PComics，MIT）
-│   ├── ChapterNaming.kt      中文话数命名与解析
-│   ├── ProgressResolver.kt   阅读进度定位规则
-│   └── Format.kt             大小/时间/回收站剩余天数格式化
-└── ui/
-    ├── AppRoot.kt            页面返回栈与主题
-    ├── ShelfScreen.kt        书架
-    ├── DetailScreen.kt       漫画详情 · 章节管理
-    ├── PageEditScreen.kt     图片管理 + 整话预览
-    ├── EditorViewModel.kt    图片管理草稿状态机（保存才生效）
-    ├── ReaderScreen.kt       阅读页（缩放、进度、目录、话末）
-    ├── TrashScreen.kt        回收站
-    ├── SettingsScreen.kt     设置 / 备份恢复 / 存储 / 关于
-    ├── Common.kt             通用对话框、底部菜单、封面加载
-    └── theme/Theme.kt        暖橙色 Material 3 主题（浅色 / 深色）
-app/src/test/java/com/mancang/shelf/   JVM 单元测试（20 个用例）
+├─ MainActivity.kt            单 Activity，setContent { ManCangRoot() }
+├─ AppContainer.kt            手动依赖容器（db / imageStore / prefs / repo / backup / updateManager）
+├─ data/
+│  ├─ Entities.kt             Room 实体 + 查询投影（ComicCard、ShelfCard、ContinueInfo、HistoryItem、ChapterWithInfo…）
+│  ├─ Daos.kt                 ComicDao / ChapterDao / PageDao / ProgressDao / ReadStateDao
+│  ├─ AppDatabase.kt          数据库 version 2 + MIGRATION_1_2
+│  ├─ ImageStore.kt           图片导入、缩略图、封面/详情大图保存、存储统计、孤立文件清理
+│  ├─ LibraryRepository.kt    全部业务规则（作者守卫、书架、阅读状态、双封面、编辑保存、回收站、进度）
+│  ├─ BackupManager.kt        备份导出/恢复（schema 2，兼容 schema 1）
+│  ├─ UpdateManager.kt        版本比较、GitHub Releases 检查、UpdateState 状态机
+│  └─ UserPreferences.kt      SharedPreferences 封装（主题/模式/阅读背景/全屏/自动更新/上次检查时间）
+├─ util/
+│  ├─ ReaderLayout.kt         阅读页布局纯函数：长图分区、初始位置、进度换算、读到末尾判定
+│  ├─ NaturalOrder.kt / ChapterNaming.kt / ProgressResolver.kt / Format.kt   v1 已有工具
+└─ ui/
+   ├─ AppRoot.kt              Screen 返回栈、authorOnly 拦截、模式切换弹栈、编辑保存后的页面衔接
+   ├─ MainScreen.kt           底部三栏导航
+   ├─ AllComicsScreen.kt      全部漫画（搜索 / 拖动排序 / 新建 FAB）
+   ├─ MyShelfScreen.kt        我的书架（继续阅读 / 排序 / 管理移出）
+   ├─ DetailScreen.kt         详情页（2.0 重构）
+   ├─ ReaderScreen.kt         阅读页（精确恢复 / 长图分区 / 阅读状态 / 背景色）
+   ├─ ProfileScreen.kt        我的
+   ├─ ReadingSettingsScreen.kt / DataManageScreen.kt / AboutUpdateScreen.kt
+   ├─ ComicEditorScreen.kt    编辑/新建漫画 + 详情页草稿预览
+   ├─ PageEditScreen.kt + EditorViewModel.kt   图片管理与整话预览（v1，含 2.0 一致性修复）
+   ├─ TrashScreen.kt          回收站
+   ├─ Common.kt / Widgets.kt  公共弹窗、封面回退、ContinueCard、detailHeroFileFor、readerBgColor、ProgressBadge
+   └─ theme/Theme.kt          Material 3 浅色/深色主题
+app/src/test/java/com/mancang/shelf/   34 个 JVM 单元测试（见下）
+release/                     APK 与 SHA256SUMS.txt
+ProjectPlan/                 计划书（projectplan2.0.txt）
 ```
 
-## GitHub 开源项目调研与复用
+## 构建
 
-通过 GitHub API 调研了下列项目（星数为调研时数据）：
+```powershell
+$env:JAVA_HOME = "<JDK 17 路径>"
+$env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools 35.0.1
+# 单元测试（34 个）
+.\gradlew.bat :app:testDebugUnitTest
+# 签名 Release APK → app/build/outputs/apk/release/app-release.apk
+.\gradlew.bat :app:assembleRelease
+```
 
-| 项目 | 星数 | 许可 | 本项目如何使用 |
-|---|---|---|---|
-| [mihonapp/mihon](https://github.com/mihonapp/mihon) | 26,402 | Apache-2.0 | 参考条漫阅读器架构（按需加载、进度定位、话末停留），**未复制代码** |
-| [coil-kt/coil](https://github.com/coil-kt/coil) | 11,979 | Apache-2.0 | **直接引入** `coil-compose:2.7.0`，加载封面、缩略图与阅读页原图 |
-| [KotatsuApp/Kotatsu](https://github.com/KotatsuApp/Kotatsu) | 9,012 | GPL-3.0 | 仅作阅读器交互调研（GPL 许可，未使用其代码） |
-| [komikku-app/komikku](https://github.com/komikku-app/komikku) | 5,199 | Apache-2.0 | 仅作阅读器交互调研，未使用其代码 |
-| [Calvin-LL/Reorderable](https://github.com/Calvin-LL/Reorderable) | 1,396 | Apache-2.0 | **直接引入** `reorderable:2.3.3`，用于书架、章节、图片三处拖动排序 |
-| [jnesew/ComicReader (PComics)](https://github.com/jnesew/ComicReader) | 6 | MIT | **移植自然排序算法**为 `util/NaturalOrder.kt`，保留 MIT 版权声明 |
-| [135790135790a/manga-shelf](https://github.com/135790135790a/manga-shelf) | 3 | 无许可 | 仅参考产品交互流程，未复制源码 |
-| [TimMikeladze/floppy](https://github.com/TimMikeladze/floppy) | 3 | MIT | 仅作未来网页版（PWA）的备选参考 |
-
-其余自研部分：数据模型、图片管理草稿状态机、进度定位、回收站、ZIP 备份恢复、全部界面与主题。
+- 签名配置在仓库根目录 `keystore.properties`（已被 `.gitignore` 忽略）与 `keystore/mancang-release.jks`（仓库内仅用于保证同一签名，正式分发请替换为你自己的密钥）。
+- `release` 构建若找不到签名配置会直接失败，不会回退到调试签名。
 
 ## 测试与验证
 
-| 项目 | 结果 |
-|---|---|
-| `:app:assembleDebug` | BUILD SUCCESSFUL |
-| `:app:testDebugUnitTest`（20 个 JVM 用例：自然排序、中文话数、进度定位、备份清单序列化） | 20 / 20 通过 |
-| `:app:assembleRelease`（R8 压缩 + shrinkResources） | BUILD SUCCESSFUL（产物 SHA-256 `165239255a3fd78704c868ecb8b2503986601d07061c9055ba6abfa4c6517e5a`） |
-| `apksigner verify` | 通过（APK Signature Scheme v2；证书 `CN=Mancang`，证书 SHA-256 `603992deaa338b9583c5cfcf4481d075206601c264af8203bcd87aadcd6ff90b`） |
-| `aapt2 dump badging` | `com.mancang.shelf` v1.0.0，minSdk 26，targetSdk 34，label「漫藏」，无 INTERNET 权限 |
+**JVM 单元测试（34 个，全部通过）**：`NaturalOrderTest`(6)、`ChapterNamingTest`(6)、`ProgressResolverTest`(6)、`BackupManifestTest`(3)、`VersionCompareTest`(4)、`ReaderLayoutTest`(9)。
 
-### 真机实测（已执行）
+**真机实测**（联想 TB321FU 平板，Android 16 / API 36，1600×2560 @400dpi）：
+- v1.0.0 → v2.0.0 覆盖安装（`adb install -r`），数据保留并完成迁移：1 本漫画自动进入书架、旧进度章节显示「阅读中」。
+- 逐项验证通过：三栏导航与返回栏位保持、全部漫画/我的书架/排序/管理移出、详情页（模糊大图+渐隐+全屏、双按钮、简介、最新章节、带缩略图目录、搜索/正倒序/定位上次阅读）、阅读页（精确位置恢复像素级一致、读到末尾标已读、暖白背景页间缝隙、4dp 缝隙下长图分区无缝）、阅读设置（暖白+默认全屏）、我的（模式切换、阅读记录）、作者编辑（更换详情大图→预览→保存→详情刷新而书架封面不变）、新建漫画→空章节（提示「该话暂无内容」）、长图分区解码（1000×5000 测试图自上而下连续）、数据管理（存储统计、清理孤立文件、备份导出到下载目录、从备份恢复、回收站恢复/彻底删除/清空）、关于与更新（手动检查更新的失败/限流提示）。
+- 未覆盖：检查更新成功路径（已是最新 / 发现新版本）因平板出口 IP 被 GitHub 匿名接口限流（HTTP 403）未能端到端实测，仅由单测与接口字段保证；其他见文档第 8 章。
 
-设备：联想平板 TB321FU（`HA2CMD94`），Android 16 / API 36，1600×2560 @400dpi。安装的是本仓库 `release/mancang-v1.0.0.apk`，用 ADB 驱动真实触控逐项操作，并用 uiautomator 与截图核对结果。
+## 开源依赖与许可
 
-| 模块 | 实测通过的项目 |
-|---|---|
-| 书架 | 首次启动空书架→新建漫画、继续阅读卡片、搜索（无结果提示 / 关键字命中书名、不区分大小写）、管理模式重命名、更换封面（系统图片选择器）、删除漫画进回收站、主题切换（浅色 / 深色 / 跟随系统） |
-| 详情 · 章节 | 添加话、章节 ☰ 长按拖动调整顺序、正序 / 倒序切换、⋮ 菜单重命名、删除章节（提示 1 张图片一起进回收站）、章节 0 张时点击直接进图片管理、导出本漫画 ZIP |
-| 图片管理 | 多选导入（系统照片选择器）、文件名自然排序（1/2/3/10/20）、长按拖动排序、单击操作菜单（预览 / 前插 / 后插 / 替换 / 设为漫画封面 / 删除）、在前面插入（新图准确落在目标图之前并带「新」标记）、替换图片（保留原位置）、整话预览、批量选择删除、保存生效、返回时未保存确认「放弃」且原数据不变 |
-| 阅读页 | 条漫连续滚动、页码、点击显隐操作栏（状态栏 / 导航栏显隐后操作栏位置不再重叠）、双击放大 / 双击还原、放大后拖动平移、进度条拖动定位、顶部目录跳转、话末停留卡片（不自动跳）、下一话 / 上一话 切换、最后一话点下一话提示「已经是最后一话了」、退出重开后的继续阅读进度 |
-| 设置 · 备份 · 回收站 | 存储统计（原图 / 缩略图 / 封面 / 可用空间）、清理孤立文件（清理失败草稿残留，释放 132 KB）、整库备份导出（/sdcard/Download/漫藏备份-*.zip，manifest.json + 6 张原图 + 封面）、从备份恢复（提示「恢复完成：1 本漫画 · 2 话 · 6 张图片」）、章节进回收站→恢复→章节回到详情页、漫画彻底删除（确认框 → 文件与统计同步减少）、回收站清空后的空状态 |
+| 组件 | 用途 | 许可 |
+|---|---|---|
+| AndroidX / Jetpack Compose / Material 3 / Lifecycle / Room | 界面、数据库 | Apache-2.0 |
+| Coil | 图片加载与缓存 | Apache-2.0 |
+| Reorderable（sh.calvin.reorderable） | 书架/章节/图片拖动排序 | Apache-2.0 |
+| kotlinx.coroutines / kotlinx.serialization | 协程、JSON | Apache-2.0 |
+| JUnit 4 | 单元测试 | EPL-1.0 |
 
-真机测试中发现并修复的问题（均已包含在本版 APK 中）：
-
-1. **启动即崩溃** `IllegalStateException: CompositionLocal LocalLifecycleOwner not present`：Compose BOM 2024.06.00 与 lifecycle 2.8.2 的 `LocalLifecycleOwner` 来源不一致，`lifecycle-runtime-ktx / lifecycle-runtime-compose / lifecycle-viewmodel-compose` 统一降到 2.7.0。
-2. **图片管理长按被抢走**：`combinedClickable(onLongClick)` 让长按变成进入批量选择而无法拖动排序。`PageTile` 去掉 `onLongClick`，批量选择只通过顶部「批量选择」进入。
-3. **详情页进不了已有章节的图片管理**：章节 ⋮ 菜单新增「编辑图片与标题」；0 张图片的章节点击直接进入图片管理。
-4. **阅读页隐藏系统栏后操作栏与系统栏重叠**：部分 ROM 不再上报 inset。进入阅读页时用 `WindowInsets.statusBars / navigationBars` 记录上下内边距并固定使用。
-
-测试用图书与临时文件（平板 `/sdcard/Pictures/MancangTest`、`/sdcard/Download` 中两份导出 ZIP、本机 `E:\AndroidBuild\dl`）不属于交付物，可随时删除。
-
-> 已知限制：图片按原图解码显示（未实现分区解码），超大长图在低内存设备上可能被 Coil 降采样加载；从备份恢复为「追加」模式，同一份备份重复恢复会出现同名漫画；「替换 / 插入图片」在未保存就放弃时，本次选中的临时文件由设置页「清理孤立文件」回收；自动滚动播放、图片裁剪拼接、文件夹批量导入、CBZ 导入为后续版本计划。
-
-## 许可
-
-本仓库代码采用 MIT 许可，见 [LICENSE](LICENSE)。直接引入的第三方组件保留各自许可：Coil、Reorderable、Jetpack Compose、Room 为 Apache-2.0；`util/NaturalOrder.kt` 源自 PComics，MIT（文件头保留原始版权声明）。
+本项目采用 MIT 许可，见 [`LICENSE`](LICENSE)。

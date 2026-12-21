@@ -15,15 +15,63 @@ interface ComicDao {
     @Query("SELECT * FROM comics WHERE deletedAt IS NULL ORDER BY sortOrder ASC, id ASC")
     suspend fun getActive(): List<ComicEntity>
 
+    @Query("SELECT * FROM comics WHERE deletedAt IS NULL ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAllActive(): List<ComicEntity>
+
     @Query(
         "SELECT c.*, " +
             "(SELECT COUNT(*) FROM chapters ch WHERE ch.comicId = c.id AND ch.deletedAt IS NULL) AS chapterCount, " +
+            "(SELECT COUNT(*) FROM chapters ch WHERE ch.comicId = c.id AND ch.deletedAt IS NULL AND EXISTS " +
+            " (SELECT 1 FROM pages p WHERE p.chapterId = ch.id AND p.deletedAt IS NULL)) AS effectiveChapterCount, " +
             "(SELECT p.fileName FROM chapters ch JOIN pages p ON p.chapterId = ch.id " +
             " WHERE ch.comicId = c.id AND ch.deletedAt IS NULL AND p.deletedAt IS NULL " +
             " ORDER BY ch.sortOrder ASC, ch.id ASC, p.sortOrder ASC, p.id ASC LIMIT 1) AS firstPageFile " +
             "FROM comics c WHERE c.deletedAt IS NULL ORDER BY c.sortOrder ASC, c.id ASC"
     )
     fun observeCards(): Flow<List<ComicCard>>
+
+    /** 单本漫画详情卡片（独立查询，不再拉整个书库再过滤）。 */
+    @Query(
+        "SELECT c.*, " +
+            "(SELECT COUNT(*) FROM chapters ch WHERE ch.comicId = c.id AND ch.deletedAt IS NULL) AS chapterCount, " +
+            "(SELECT COUNT(*) FROM chapters ch WHERE ch.comicId = c.id AND ch.deletedAt IS NULL AND EXISTS " +
+            " (SELECT 1 FROM pages p WHERE p.chapterId = ch.id AND p.deletedAt IS NULL)) AS effectiveChapterCount, " +
+            "(SELECT p.fileName FROM chapters ch JOIN pages p ON p.chapterId = ch.id " +
+            " WHERE ch.comicId = c.id AND ch.deletedAt IS NULL AND p.deletedAt IS NULL " +
+            " ORDER BY ch.sortOrder ASC, ch.id ASC, p.sortOrder ASC, p.id ASC LIMIT 1) AS firstPageFile " +
+            "FROM comics c WHERE c.id = :id AND c.deletedAt IS NULL"
+    )
+    fun observeCard(id: Long): Flow<ComicCard?>
+
+    /** 我的书架：个人书架关联 + 作品信息 + 最近阅读时间（用于「最近阅读」排序）。 */
+    @Query(
+        "SELECT c.*, sm.addedAt AS shelfAddedAt, " +
+            "(SELECT COUNT(*) FROM chapters ch WHERE ch.comicId = c.id AND ch.deletedAt IS NULL) AS chapterCount, " +
+            "(SELECT COUNT(*) FROM chapters ch WHERE ch.comicId = c.id AND ch.deletedAt IS NULL AND EXISTS " +
+            " (SELECT 1 FROM pages p WHERE p.chapterId = ch.id AND p.deletedAt IS NULL)) AS effectiveChapterCount, " +
+            "(SELECT p.fileName FROM chapters ch JOIN pages p ON p.chapterId = ch.id " +
+            " WHERE ch.comicId = c.id AND ch.deletedAt IS NULL AND p.deletedAt IS NULL " +
+            " ORDER BY ch.sortOrder ASC, ch.id ASC, p.sortOrder ASC, p.id ASC LIMIT 1) AS firstPageFile, " +
+            "(SELECT pr.updatedAt FROM progress pr WHERE pr.comicId = c.id) AS progressUpdatedAt " +
+            "FROM shelf_members sm JOIN comics c ON c.id = sm.comicId " +
+            "WHERE c.deletedAt IS NULL ORDER BY c.sortOrder ASC, c.id ASC"
+    )
+    fun observeShelf(): Flow<List<ShelfCard>>
+
+    @Query("SELECT addedAt FROM shelf_members WHERE comicId = :comicId")
+    fun observeShelfAdded(comicId: Long): Flow<Long?>
+
+    @Query("SELECT * FROM shelf_members WHERE comicId = :comicId")
+    suspend fun getShelfMember(comicId: Long): ShelfMemberEntity?
+
+    @Query("SELECT * FROM shelf_members")
+    suspend fun getAllShelfMembers(): List<ShelfMemberEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertShelf(member: ShelfMemberEntity)
+
+    @Query("DELETE FROM shelf_members WHERE comicId = :comicId")
+    suspend fun deleteShelf(comicId: Long)
 
     @Query("SELECT * FROM comics WHERE id = :id AND deletedAt IS NULL")
     fun observeById(id: Long): Flow<ComicEntity?>
@@ -40,6 +88,9 @@ interface ComicDao {
     @Query("SELECT DISTINCT coverFileName FROM comics WHERE coverFileName IS NOT NULL")
     suspend fun getAllCoverNames(): List<String>
 
+    @Query("SELECT DISTINCT detailCoverFileName FROM comics WHERE detailCoverFileName IS NOT NULL")
+    suspend fun getAllDetailCoverNames(): List<String>
+
     @Insert
     suspend fun insert(comic: ComicEntity): Long
 
@@ -52,6 +103,12 @@ interface ComicDao {
     @Query("UPDATE comics SET coverFileName = :cover, updatedAt = :now WHERE id = :id")
     suspend fun updateCover(id: Long, cover: String?, now: Long)
 
+    @Query("UPDATE comics SET detailCoverFileName = :detail, updatedAt = :now WHERE id = :id")
+    suspend fun updateDetailCover(id: Long, detail: String?, now: Long)
+
+    @Query("UPDATE comics SET title = :title, description = :description, updatedAt = :now WHERE id = :id")
+    suspend fun updateInfo(id: Long, title: String, description: String, now: Long)
+
     @Query("UPDATE comics SET deletedAt = :now WHERE id = :id AND deletedAt IS NULL")
     suspend fun softDelete(id: Long, now: Long)
 
@@ -60,6 +117,9 @@ interface ComicDao {
 
     @Query("DELETE FROM comics WHERE id = :id")
     suspend fun hardDelete(id: Long)
+
+    @Query("DELETE FROM shelf_members WHERE comicId = :comicId")
+    suspend fun hardDeleteShelf(comicId: Long)
 
     // ---- 回收站 ----
     @Query(
@@ -87,8 +147,25 @@ interface ChapterDao {
     )
     fun observeActiveWithCount(comicId: Long): Flow<List<ChapterWithCount>>
 
+    /**
+     * 详情页章节目录：一条 SQL 同时取出图片张数、章节缩略图（首张有效图片）与阅读状态，
+     * 不再对每一话单独查询数据库。
+     */
+    @Query(
+        "SELECT ch.*, " +
+            "(SELECT COUNT(*) FROM pages p WHERE p.chapterId = ch.id AND p.deletedAt IS NULL) AS pageCount, " +
+            "(SELECT p.fileName FROM pages p WHERE p.chapterId = ch.id AND p.deletedAt IS NULL " +
+            " ORDER BY p.sortOrder ASC, p.id ASC LIMIT 1) AS firstPageFile, " +
+            "COALESCE((SELECT rs.state FROM chapter_read_state rs WHERE rs.chapterId = ch.id), 0) AS readState " +
+            "FROM chapters ch WHERE ch.comicId = :comicId AND ch.deletedAt IS NULL ORDER BY ch.sortOrder ASC, ch.id ASC"
+    )
+    fun observeActiveWithInfo(comicId: Long): Flow<List<ChapterWithInfo>>
+
     @Query("SELECT * FROM chapters WHERE comicId = :comicId AND deletedAt IS NULL ORDER BY sortOrder ASC, id ASC")
     suspend fun getActive(comicId: Long): List<ChapterEntity>
+
+    @Query("SELECT * FROM chapters WHERE deletedAt IS NULL ORDER BY comicId ASC, sortOrder ASC, id ASC")
+    suspend fun getAllActive(): List<ChapterEntity>
 
     @Query("SELECT * FROM chapters WHERE id = :id AND deletedAt IS NULL")
     suspend fun getActiveById(id: Long): ChapterEntity?
@@ -151,6 +228,9 @@ interface PageDao {
 
     @Query("SELECT * FROM pages WHERE chapterId = :chapterId AND deletedAt IS NULL ORDER BY sortOrder ASC, id ASC")
     suspend fun getActive(chapterId: Long): List<PageEntity>
+
+    @Query("SELECT * FROM pages WHERE deletedAt IS NULL ORDER BY chapterId ASC, sortOrder ASC, id ASC")
+    suspend fun getAllActive(): List<PageEntity>
 
     @Query("SELECT * FROM pages WHERE id = :id AND deletedAt IS NULL")
     suspend fun getActiveById(id: Long): PageEntity?
@@ -225,11 +305,17 @@ interface ProgressDao {
     @Query("SELECT * FROM progress WHERE comicId = :comicId")
     suspend fun get(comicId: Long): ProgressEntity?
 
+    @Query("SELECT * FROM progress")
+    suspend fun getAll(): List<ProgressEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(progress: ProgressEntity)
 
     @Query("DELETE FROM progress WHERE comicId = :comicId")
     suspend fun delete(comicId: Long)
+
+    @Query("DELETE FROM progress WHERE chapterId = :chapterId")
+    suspend fun deleteByChapter(chapterId: Long)
 
     @Query(
         "SELECT p.*, c.title AS comicTitle, ch.title AS chapterTitle, " +
@@ -241,4 +327,32 @@ interface ProgressDao {
             "WHERE c.deletedAt IS NULL AND ch.deletedAt IS NULL ORDER BY p.updatedAt DESC LIMIT 1"
     )
     fun observeLatest(): Flow<ContinueInfo?>
+
+    /** 「我的」页面的全部阅读记录（按最近阅读时间倒序）。 */
+    @Query(
+        "SELECT p.*, c.title AS comicTitle, ch.title AS chapterTitle, " +
+            "(SELECT COUNT(*) FROM pages pg WHERE pg.chapterId = p.chapterId AND pg.deletedAt IS NULL) AS pageCount, " +
+            "(SELECT COUNT(*) FROM chapters ch2 WHERE ch2.comicId = p.comicId AND ch2.deletedAt IS NULL) AS chapterCount, " +
+            "c.coverFileName AS coverFileName, " +
+            "(SELECT p2.fileName FROM pages p2 WHERE p2.chapterId = p.chapterId AND p2.deletedAt IS NULL " +
+            " ORDER BY p2.sortOrder ASC, p2.id ASC LIMIT 1) AS firstPageFile " +
+            "FROM progress p JOIN comics c ON c.id = p.comicId JOIN chapters ch ON ch.id = p.chapterId " +
+            "WHERE c.deletedAt IS NULL AND ch.deletedAt IS NULL ORDER BY p.updatedAt DESC"
+    )
+    fun observeHistory(): Flow<List<HistoryItem>>
+}
+
+@Dao
+interface ReadStateDao {
+    @Query("SELECT * FROM chapter_read_state WHERE chapterId = :chapterId")
+    suspend fun get(chapterId: Long): ChapterReadStateEntity?
+
+    @Query("SELECT * FROM chapter_read_state")
+    suspend fun getAll(): List<ChapterReadStateEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(state: ChapterReadStateEntity)
+
+    @Query("DELETE FROM chapter_read_state WHERE chapterId = :chapterId")
+    suspend fun deleteByChapter(chapterId: Long)
 }

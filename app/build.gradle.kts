@@ -23,8 +23,8 @@ android {
         applicationId = "com.mancang.shelf"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -45,7 +45,15 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             val releaseSigning = signingConfigs.findByName("release")
-            signingConfig = if (releaseSigning?.storeFile != null) releaseSigning else signingConfigs.getByName("debug")
+            if (releaseSigning?.storeFile != null) {
+                signingConfig = releaseSigning
+            } else if (gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }) {
+                // 正式发布包禁止回退到 debug 签名：缺少 keystore.properties / 密钥文件时直接让构建失败
+                throw GradleException(
+                    "缺少正式签名配置：release 构建需要根目录 keystore.properties 与对应的 keystore/mancang-release.jks。" +
+                        "正式发布包不允许回退到 debug 签名。"
+                )
+            }
         }
         debug {
             applicationIdSuffix = ".debug"

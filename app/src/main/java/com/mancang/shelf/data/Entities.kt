@@ -1,5 +1,6 @@
 package com.mancang.shelf.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -7,7 +8,12 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
- * 四类核心记录：漫画、章节、图片、阅读进度。
+ * 核心记录：漫画、章节、图片、阅读进度（1.0 已有）+ 2.0 新增：
+ *  - comics.detailCoverFileName   独立详情大图（横版）
+ *  - shelf_members                个人书架（作品与用户的关联，移除不影响作品本身）
+ *  - chapter_read_state           每话阅读状态（未读 / 阅读中 / 已读；未读不落库）
+ *  - progress.pageOffsetRatio     图片内部阅读位置（0..1）
+ *
  * 每本漫画、每一话、每张图片都有独立 ID 与排序位置（sortOrder）。
  * deletedAt 不为空表示已被删除并进入回收站（软删除，30 天内可恢复）。
  */
@@ -17,12 +23,58 @@ data class ComicEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
     val description: String = "",
-    /** 用户指定或设置的封面文件名（存在于 covers 目录）；为空时使用第一话第一张图 */
+    /** 书架封面文件名（竖版，存在于 covers 目录）；为空时回退到第一话第一张图 */
     val coverFileName: String? = null,
+    /** 详情大图文件名（横版，存在于 covers 目录）；2.0 新增，为空时依次回退到书架封面、第一话第一张图、占位图 */
+    val detailCoverFileName: String? = null,
     val sortOrder: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
     val deletedAt: Long? = null,
+)
+
+/** 个人书架：哪些漫画被加入了「我的书架」。删除这一行只取消关联，不触碰漫画作品、图片与阅读记录。 */
+@Entity(
+    tableName = "shelf_members",
+    foreignKeys = [
+        ForeignKey(
+            entity = ComicEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["comicId"],
+            onDelete = ForeignKey.CASCADE,
+        )
+    ],
+)
+data class ShelfMemberEntity(
+    @PrimaryKey val comicId: Long,
+    val addedAt: Long = System.currentTimeMillis(),
+)
+
+/** 章节阅读状态常量：未读没有记录，只有阅读中 / 已读会写入 chapter_read_state。 */
+object ReadState {
+    const val UNREAD = 0
+    const val READING = 1
+    const val READ = 2
+}
+
+@Entity(
+    tableName = "chapter_read_state",
+    foreignKeys = [
+        ForeignKey(
+            entity = ChapterEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["chapterId"],
+            onDelete = ForeignKey.CASCADE,
+        )
+    ],
+    indices = [Index("comicId")],
+)
+data class ChapterReadStateEntity(
+    @PrimaryKey val chapterId: Long,
+    val comicId: Long,
+    /** [ReadState.READING] 或 [ReadState.READ] */
+    val state: Int,
+    val updatedAt: Long = System.currentTimeMillis(),
 )
 
 @Entity(
@@ -81,17 +133,32 @@ data class ProgressEntity(
     val pageId: Long,
     /** 记录时的图片下标；图片被删除时用它定位到相邻的可用图片 */
     val pageIndexHint: Int = 0,
+    /** 2.0 新增：该图片内部的阅读位置（0..1，按图片显示高度计）；恢复时精确定位到此处 */
+    @ColumnInfo(defaultValue = "0")
+    val pageOffsetRatio: Float = 0f,
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
-/** 书架网格里的一本漫画：附带章节数与第一张图的文件名（用于默认封面）。 */
+/** 书库 / 书架网格里的一本漫画：附带章节数、有内容的章节数与第一张图的文件名（用于默认封面）。 */
 data class ComicCard(
     @Embedded val comic: ComicEntity,
     val chapterCount: Int,
+    /** 至少有一张有效图片的章节数（界面上显示为「更新 N 话」） */
+    val effectiveChapterCount: Int,
     val firstPageFile: String?,
 )
 
-/** 首页「继续阅读」卡片。 */
+/** 「我的书架」里的一本漫画：附带加入时间与最近阅读时间（用于「最近阅读」排序）。 */
+data class ShelfCard(
+    @Embedded val comic: ComicEntity,
+    val shelfAddedAt: Long,
+    val chapterCount: Int,
+    val effectiveChapterCount: Int,
+    val firstPageFile: String?,
+    val progressUpdatedAt: Long?,
+)
+
+/** 首页 / 我的书架「继续阅读」卡片。 */
 data class ContinueInfo(
     @Embedded val progress: ProgressEntity,
     val comicTitle: String,
@@ -101,10 +168,29 @@ data class ContinueInfo(
     val firstPageFile: String?,
 )
 
-/** 章节列表项：附带该话的图片张数。 */
+/** 「我的」页面阅读记录的一行。 */
+data class HistoryItem(
+    @Embedded val progress: ProgressEntity,
+    val comicTitle: String,
+    val chapterTitle: String,
+    val pageCount: Int,
+    val chapterCount: Int,
+    val coverFileName: String?,
+    val firstPageFile: String?,
+)
+
+/** 章节列表项（旧版投影，保留给回收站 / 备份等仍然只需要张数的位置）。 */
 data class ChapterWithCount(
     @Embedded val chapter: ChapterEntity,
     val pageCount: Int,
+)
+
+/** 章节列表项：附带该话图片张数、首张有效图片（章节缩略图）与阅读状态。一条 SQL 取齐，避免逐话查询。 */
+data class ChapterWithInfo(
+    @Embedded val chapter: ChapterEntity,
+    val pageCount: Int,
+    val firstPageFile: String?,
+    val readState: Int,
 )
 
 // ---------- 回收站展示用的行 ----------

@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,24 +18,28 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -47,34 +52,53 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.mancang.shelf.data.BackupManager
-import com.mancang.shelf.data.BackupResult
-import com.mancang.shelf.data.ChapterWithCount
-import com.mancang.shelf.data.ComicEntity
+import com.mancang.shelf.data.ChapterWithInfo
+import com.mancang.shelf.data.ComicCard
 import com.mancang.shelf.data.ImageStore
 import com.mancang.shelf.data.LibraryRepository
+import com.mancang.shelf.data.ReadState
 import com.mancang.shelf.util.Format
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.calvin.reorderable.ReorderableItem
-import sh.calvin.reorderable.rememberReorderableLazyColumnState
+import sh.calvin.reorderable.rememberReorderableLazyListState
+
+private sealed interface CardUi {
+    data object Loading : CardUi
+    data object Missing : CardUi
+    data class Loaded(val card: ComicCard) : CardUi
+}
 
 /**
- * 漫画详情 · 章节管理：封面信息、继续阅读、章节目录（拖动排序、正序/倒序、添加话、重命名、删除）、
- * 编辑漫画信息 / 更换封面 / 导出本漫画 / 删除漫画。
+ * 漫画详情页（2.0）：
+ *  - 顶栏：返回 / 居中书名 / 目录跳转 / 作者「更多」（编辑漫画、导出 ZIP、删除漫画）；
+ *  - 大图：约 40% 屏高的详情大图（回退顺序 detail → shelf → 第一话首图 → 占位），底部渐隐到页面背景，点击全屏放大；
+ *  - 双等宽按钮：描边「加入书架 / ✓ 已加入书架」（点已加入需确认移出，只取消关联不动作品）+ 实心「立即阅读 / 继续阅读」（无可读章节置灰）；
+ *  - 简介：5 行折叠、保留换行、空时「暂无简介」、作者可点「编辑」；
+ *  - 最新章节行 + 带缩略图的章节目录（正倒序、章节名搜索、阅读状态、定位上次阅读、整行进阅读、空章节提示暂无内容、作者可拖拽排序 / 编辑 / 重命名 / 删除 / 添加话）。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -83,392 +107,609 @@ fun DetailScreen(
     repo: LibraryRepository,
     imageStore: ImageStore,
     backup: BackupManager,
+    isAuthor: Boolean,
     onBack: () -> Unit,
+    onOpenReader: (comicId: Long, chapterId: Long) -> Unit,
     onOpenChapter: (chapterId: Long) -> Unit,
-    onOpenReader: (chapterId: Long) -> Unit,
+    onEditComic: (comicId: Long) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    fun toast(msg: String) { scope.launch { snackbarHostState.showSnackbar(msg) } }
 
-    val comic by repo.observeComic(comicId).collectAsStateWithLifecycle(initialValue = null)
-    val chapters by repo.observeChaptersWithCount(comicId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val cardUi by produceState<CardUi>(CardUi.Loading, comicId) {
+        repo.observeCard(comicId).collect { c ->
+            value = if (c == null) CardUi.Missing else CardUi.Loaded(c)
+        }
+    }
+    val chapters by repo.observeChaptersWithInfo(comicId).collectAsStateWithLifecycle(initialValue = emptyList())
     val progress by repo.observeProgress(comicId).collectAsStateWithLifecycle(initialValue = null)
-    val cards by repo.observeCards().collectAsStateWithLifecycle(initialValue = emptyList())
+    val shelfAddedAt by repo.observeShelfAdded(comicId).collectAsStateWithLifecycle(initialValue = null)
+    val inShelf = shelfAddedAt != null
 
-    var gone by remember { mutableStateOf(false) }
-    LaunchedEffect(comic) {
-        if (comic == null) {
-            delay(600)
-            if (comic == null) gone = true
-        } else {
-            gone = false
-        }
-    }
-    if (gone) {
-        LaunchedEffect(Unit) { onBack() }
-        return
-    }
+    val card = (cardUi as? CardUi.Loaded)?.card
+    val effectiveChapters = remember(chapters) { chapters.filter { it.pageCount > 0 } }
+    val latestChapter = effectiveChapters.lastOrNull()
+    val canRead = effectiveChapters.isNotEmpty()
+    val hasProgress = progress != null && chapters.any { it.chapter.id == progress?.chapterId && it.pageCount > 0 }
+    val heroFile = detailHeroFileFor(card?.comic, card?.firstPageFile, imageStore)
 
-    var localChapters by remember { mutableStateOf<List<ChapterWithCount>>(emptyList()) }
-    var reverse by remember { mutableStateOf(false) }
+    var descExpanded by rememberSaveable { mutableStateOf(false) }
+    var descOverflow by remember { mutableStateOf(false) }
+    var orderAsc by rememberSaveable { mutableStateOf(true) }
+    var searchVisible by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var localOrder by remember { mutableStateOf<List<ChapterWithInfo>?>(null) }
+    var showFullImage by remember { mutableStateOf(false) }
+    var topMenuOpen by remember { mutableStateOf(false) }
+    var chapterMenuFor by remember { mutableStateOf<ChapterWithInfo?>(null) }
+    var renameFor by remember { mutableStateOf<ChapterWithInfo?>(null) }
+    var deleteChapterFor by remember { mutableStateOf<ChapterWithInfo?>(null) }
+    var confirmRemoveShelf by remember { mutableStateOf(false) }
+    var confirmDeleteComic by remember { mutableStateOf(false) }
+    var exportResult by remember { mutableStateOf<String?>(null) }
+
+    // 章节列表（正序 / 倒序 + 章节名筛选）；拖拽中优先使用本地顺序
+    val displayed = remember(chapters, orderAsc, searchQuery) {
+        val q = searchQuery.trim()
+        val filtered = if (q.isEmpty()) chapters else chapters.filter { it.chapter.title.contains(q, ignoreCase = true) }
+        if (orderAsc) filtered else filtered.reversed()
+    }
+    val listForDisplay = localOrder ?: displayed
+    val canReorder = isAuthor && orderAsc && searchQuery.isBlank()
+    val headerCount = if (searchVisible) 6 else 5
     val listState = rememberLazyListState()
-    val reorderState = rememberReorderableLazyColumnState(listState) { from, to ->
-        val fromId = from.key as? Long
-        val toId = to.key as? Long
-        if (fromId != null && toId != null) {
-            val list = localChapters.toMutableList()
-            val fi = list.indexOfFirst { it.chapter.id == fromId }
-            val ti = list.indexOfFirst { it.chapter.id == toId }
-            if (fi >= 0 && ti >= 0 && fi != ti) {
-                list.add(ti, list.removeAt(fi))
-                localChapters = list
-            }
-        }
-    }
-    LaunchedEffect(chapters) {
-        if (!reorderState.isAnyItemDragging) localChapters = chapters
-    }
-    val displayChapters = if (reverse) localChapters.reversed() else localChapters
 
-    var showEditSheet by remember { mutableStateOf(false) }
-    var showInfoDialog by remember { mutableStateOf(false) }
-    var showRenameChapter by remember { mutableStateOf<ChapterWithCount?>(null) }
-    var showDeleteChapter by remember { mutableStateOf<ChapterWithCount?>(null) }
-    var showDeleteComic by remember { mutableStateOf(false) }
-    var menuChapterId by remember { mutableStateOf<Long?>(null) }
-    var exportComicId by remember { mutableStateOf<Long?>(null) }
-
-    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
+    fun persistOrder() {
+        val ord = localOrder ?: return
+        localOrder = null
+        if (isAuthor && orderAsc && searchQuery.isBlank()) {
             scope.launch {
-                val ok = repo.changeCoverFromUri(comicId, uri)
-                if (!ok) snackbarHostState.showSnackbar("封面设置失败：图片无法读取")
-                else snackbarHostState.showSnackbar("已更换封面")
+                runCatching { repo.saveChapterOrder(ord.map { it.chapter.id }) }
+                    .onFailure { toast("保存顺序失败：${it.message ?: "未知错误"}") }
             }
         }
     }
+
+    val reorderState = rememberReorderableLazyListState(listState) { from, to ->
+        val f = from.index - headerCount
+        val t = to.index - headerCount
+        val base = (localOrder ?: displayed).toMutableList()
+        if (f in base.indices && t in base.indices && f != t) {
+            base.add(t, base.removeAt(f))
+            localOrder = base
+        }
+    }
+
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        val id = exportComicId
-        exportComicId = null
-        if (uri != null && id != null) {
+        if (uri != null) {
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     val out = runCatching { context.contentResolver.openOutputStream(uri) }.getOrNull()
-                    if (out == null) {
-                        BackupResult(false, "无法写入所选位置")
-                    } else {
-                        backup.export(listOf(id), out)
-                    }
+                    if (out == null) "无法写入所选位置" else runCatching { backup.export(listOf(comicId), out).message }.getOrElse { "导出失败：${it.message ?: "未知错误"}" }
                 }
-                snackbarHostState.showSnackbar(result.message)
+                exportResult = result
             }
         }
     }
 
-    fun continueReading() {
-        scope.launch {
-            val target = repo.resolveContinue(comicId)
-            if (target != null) onOpenReader(target.chapterId)
+    fun requestOpenChapter(c: ChapterWithInfo) {
+        if (c.pageCount <= 0) {
+            toast("该话暂无内容")
+        } else {
+            onOpenReader(comicId, c.chapter.id)
         }
     }
 
-    fun addChapter() {
-        scope.launch {
-            val id = repo.addChapter(comicId)
-            onOpenChapter(id)
+    fun scrollToLastRead() {
+        val targetId = progress?.chapterId ?: run {
+            toast("还没有阅读记录")
+            return
+        }
+        val idx = listForDisplay.indexOfFirst { it.chapter.id == targetId }
+        if (idx < 0) {
+            toast("当前列表中没有上次阅读的章节")
+        } else {
+            scope.launch { listState.animateScrollToItem(headerCount + idx) }
         }
     }
 
-    BackHandler { onBack() }
+    if (showFullImage && heroFile != null) {
+        FullImagePreview(model = heroFile, onClose = { showFullImage = false })
+        return
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(comic?.title ?: "漫画详情", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    Text(
+                        card?.comic?.title ?: "",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "返回") }
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
                 },
                 actions = {
-                    TextButton(onClick = { showEditSheet = true }) { Text("编辑") }
+                    if (card != null) {
+                        IconButton(onClick = {
+                            scope.launch { listState.animateScrollToItem(4) }
+                        }) { Icon(Icons.AutoMirrored.Filled.List, "跳转到目录") }
+                    }
+                    if (isAuthor && card != null) {
+                        IconButton(onClick = { topMenuOpen = true }) { Icon(Icons.Default.MoreVert, "更多") }
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
     ) { padding ->
-        val c = comic
-        if (c == null) {
-            Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("正在打开…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        when (val ui = cardUi) {
+            CardUi.Loading -> Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
             }
-            return@Scaffold
-        }
-        val coverCard = cards.firstOrNull { it.comic.id == comicId }
-        val lastChapter = localChapters.maxByOrNull { it.chapter.sortOrder }?.chapter
-        val progressChapter = progress?.let { p -> localChapters.firstOrNull { it.chapter.id == p.chapterId }?.chapter }
-        val firstChapterWithPages = localChapters.firstOrNull { it.pageCount > 0 }?.chapter
+            CardUi.Missing -> Column(
+                Modifier.padding(padding).fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("这本漫画不存在或已被删除", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(12.dp))
+                TextButton(onClick = onBack) { Text("返回") }
+            }
+            is CardUi.Loaded -> {
+                val comic = ui.card.comic
+                val description = comic.description
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.padding(padding).fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 32.dp),
+                ) {
+                    // ---------- 详情大图 ----------
+                    item(key = "hero") {
+                        val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.40f).dp
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(heroHeight)
+                                .clickable(enabled = heroFile != null) { showFullImage = true },
+                        ) {
+                            if (heroFile != null) {
+                                val model = ImageRequest.Builder(context).data(heroFile).crossfade(true).build()
+                                // 背景层：同一张图裁切填满 + 模糊 + 降透明，竖图两侧不再是生硬黑边
+                                AsyncImage(
+                                    model = model,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.matchParentSize().blur(24.dp),
+                                )
+                                Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.35f)))
+                                // 前景层：完整展示整张图（Fit 居中）
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context).data(heroFile).crossfade(true).build(),
+                                    contentDescription = "详情大图，点击放大",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.matchParentSize(),
+                                )
+                            } else {
+                                Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                                    Text("暂无封面", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            // 底部渐隐到页面背景
+                            Box(
+                                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(88.dp).background(
+                                    Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background))
+                                )
+                            )
+                        }
+                    }
 
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.padding(padding).fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 40.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            // ---- 漫画信息头 ----
-            item(key = "detail-header") {
-                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                    CoverImage(
-                        coverFileFor(c, coverCard?.firstPageFile, imageStore),
-                        Modifier.width(112.dp).aspectRatio(0.72f),
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(c.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(4.dp))
-                        Text("共 ${localChapters.size} 话", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (lastChapter != null) {
-                            Text("更新至${lastChapter.title}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // ---------- 双等宽按钮 ----------
+                    item(key = "actions") {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (inShelf) {
+                                        confirmRemoveShelf = true
+                                    } else {
+                                        scope.launch {
+                                            runCatching { repo.addToShelf(comicId) }
+                                                .onSuccess { toast("已加入我的书架") }
+                                                .onFailure { toast("加入书架失败：${it.message ?: "未知错误"}") }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) { Text(if (inShelf) "✓ 已加入书架" else "＋ 加入书架", maxLines = 1) }
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        val target = runCatching { repo.resolveContinue(comicId) }.getOrNull()
+                                        if (target != null) onOpenReader(comicId, target.chapterId) else toast("暂无可阅读的章节")
+                                    }
+                                },
+                                enabled = canRead,
+                                modifier = Modifier.weight(1f),
+                            ) { Text(if (hasProgress) "继续阅读" else "立即阅读", maxLines = 1) }
                         }
-                        if (c.description.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(c.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        if (firstChapterWithPages != null) {
-                            Button(onClick = { continueReading() }) {
+                    }
+
+                    // ---------- 简介 ----------
+                    item(key = "desc") {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    when {
-                                        progressChapter != null -> "继续阅读 · ${progressChapter.title}"
-                                        else -> "开始阅读"
-                                    },
-                                    maxLines = 1,
+                                    "简介",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (isAuthor) {
+                                    TextButton(
+                                        onClick = { onEditComic(comicId) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) { Text("编辑") }
+                                }
+                            }
+                            if (description.isBlank()) {
+                                Text("暂无简介", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                Text(
+                                    description,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = if (descExpanded) Int.MAX_VALUE else 5,
                                     overflow = TextOverflow.Ellipsis,
+                                    onTextLayout = { res -> if (!descExpanded) descOverflow = res.hasVisualOverflow },
+                                )
+                                if (descOverflow || descExpanded) {
+                                    TextButton(
+                                        onClick = { descExpanded = !descExpanded },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                    ) { Text(if (descExpanded) "收起 ∧" else "展开 ∨", style = MaterialTheme.typography.labelMedium) }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---------- 最新章节 ----------
+                    item(key = "latest") {
+                        val latest = latestChapter
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = latest != null) { if (latest != null) onOpenReader(comicId, latest.chapter.id) }
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("◷ 最新", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                latest?.chapter?.title ?: "暂未更新",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (latest == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (latest != null) Text("＞", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    // ---------- 目录头部 ----------
+                    item(key = "dir-header") {
+                        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("章节目录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "共 ${chapters.size} 话",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                TextButton(onClick = {
+                                    searchVisible = !searchVisible
+                                    if (!searchVisible) searchQuery = ""
+                                }) {
+                                    Text(if (searchVisible) "取消搜索" else "搜索章节", style = MaterialTheme.typography.labelMedium)
+                                }
+                                TextButton(onClick = {
+                                    if (localOrder == null) orderAsc = !orderAsc
+                                }, enabled = localOrder == null) {
+                                    Text(if (orderAsc) "正序 ⇅" else "倒序 ⇅", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { scrollToLastRead() }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+                                    Text("定位上次阅读", style = MaterialTheme.typography.labelMedium)
+                                }
+                                if (isAuthor) {
+                                    Spacer(Modifier.width(4.dp))
+                                    TextButton(
+                                        onClick = {
+                                            scope.launch {
+                                                runCatching { repo.addChapter(comicId) }
+                                                    .onSuccess { newId -> onOpenChapter(newId) }
+                                                    .onFailure { toast("添加失败：${it.message ?: "未知错误"}") }
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                    ) { Text("＋ 添加话", style = MaterialTheme.typography.labelMedium) }
+                                }
+                            }
+                        }
+                    }
+
+                    if (searchVisible) {
+                        item(key = "dir-search") {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("搜索章节名") },
+                                leadingIcon = { Icon(Icons.Default.Search, null) },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Default.Close, "清空") }
+                                    }
+                                },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+
+                    if (listForDisplay.isEmpty()) {
+                        item(key = "ch-empty") {
+                            Text(
+                                if (searchQuery.isNotBlank()) "没有匹配的章节"
+                                else if (isAuthor) "还没有章节，点上方「＋ 添加话」开始创建"
+                                else "这本漫画还没有可阅读的章节",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
+                            )
+                        }
+                    } else {
+                        itemsIndexed(listForDisplay, key = { _, c -> "ch-${c.chapter.id}" }) { _, c ->
+                            ReorderableItem(reorderState, key = "ch-${c.chapter.id}", enabled = canReorder) { _ ->
+                                ChapterRow(
+                                    c = c,
+                                    imageStore = imageStore,
+                                    isAuthor = isAuthor,
+                                    canReorder = canReorder,
+                                    onOpen = { requestOpenChapter(c) },
+                                    onMenu = { chapterMenuFor = c },
+                                    dragHandleModifier = Modifier.draggableHandle(
+                                        enabled = canReorder,
+                                        onDragStopped = { persistOrder() },
+                                    ),
                                 )
                             }
-                        } else {
-                            Button(onClick = { if (localChapters.isEmpty()) addChapter() else localChapters.firstOrNull()?.let { onOpenChapter(it.chapter.id) } }) {
-                                Text(if (localChapters.isEmpty()) "添加第一话" else "去添加图片")
-                            }
                         }
                     }
-                }
-            }
-
-            // ---- 章节目录标题 ----
-            item(key = "chapter-header") {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("章节目录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.weight(1f))
-                    if (localChapters.size >= 2) {
-                        TextButton(onClick = { reverse = !reverse }) {
-                            Text(if (reverse) "倒序 ↓（点击切回正序）" else "正序 ↑（点击切换倒序）", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                    TextButton(onClick = { addChapter() }) {
-                        Icon(Icons.Default.Add, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(2.dp))
-                        Text("添加话")
-                    }
-                }
-            }
-
-            if (localChapters.isEmpty()) {
-                item(key = "chapter-empty") {
-                    Column(
-                        Modifier.fillMaxWidth().padding(vertical = 40.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text("还没有章节", style = MaterialTheme.typography.titleSmall)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "点击上方「添加话」创建第一话，然后批量导入图片",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            } else {
-                items(displayChapters, key = { it.chapter.id }) { item ->
-                    ReorderableItem(reorderState, key = item.chapter.id, enabled = !reverse) { isDragging ->
-                        ChapterRow(
-                            item = item,
-                            isDragging = isDragging,
-                            dragEnabled = !reverse,
-                            dragHandle = Modifier.draggableHandle(
-                                onDragStopped = {
-                                    scope.launch { repo.saveChapterOrder(localChapters.map { it.chapter.id }) }
-                                },
-                            ),
-                            menuExpanded = menuChapterId == item.chapter.id,
-                            onMenuClick = { menuChapterId = if (menuChapterId == item.chapter.id) null else item.chapter.id },
-                            onDismissMenu = { menuChapterId = null },
-                            onOpen = {
-                                // 还没有图片的章节直接进入图片管理；有图片的进入阅读页
-                                if (item.pageCount == 0) onOpenChapter(item.chapter.id) else onOpenReader(item.chapter.id)
-                            },
-                            onEdit = { menuChapterId = null; onOpenChapter(item.chapter.id) },
-                            onRename = { menuChapterId = null; showRenameChapter = item },
-                            onDelete = { menuChapterId = null; showDeleteChapter = item },
-                        )
-                    }
-                }
-                item(key = "chapter-tip") {
-                    Text(
-                        if (reverse) "倒序查看中，切换回正序后可拖动排序" else "按住左侧 ☰ 可拖动调整章节顺序",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
                 }
             }
         }
     }
 
-    if (showEditSheet) {
-        ActionSheet(
-            title = comic?.title,
-            actions = listOf(
-                SheetAction("编辑书名 / 简介") { showInfoDialog = true },
-                SheetAction("更换封面") { coverPicker.launch(arrayOf("image/*")) },
-                SheetAction("导出本漫画（ZIP 备份）") {
-                    val c = comic
-                    if (c != null) {
-                        exportComicId = c.id
-                        val safeTitle = c.title.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").take(30).ifBlank { "漫画" }
-                        exportLauncher.launch("$safeTitle-${Format.dateCompact(System.currentTimeMillis())}.zip")
-                    }
-                },
-                SheetAction("删除漫画", destructive = true) { showDeleteComic = true },
-            ),
-            onDismiss = { showEditSheet = false },
-        )
-    }
-
-    comic?.let { c ->
-        if (showInfoDialog) {
-            ComicInfoDialog(
-                title = "编辑漫画",
-                initialTitle = c.title,
-                initialDesc = c.description,
-                confirmText = "保存",
-                onConfirm = { t, d -> scope.launch { repo.updateComicInfo(c.id, t, d) } },
-                onDismiss = { showInfoDialog = false },
-            )
-        }
-    }
-
-    showRenameChapter?.let { item ->
-        TextInputDialog(
-            title = "重命名章节",
-            label = "章节标题",
-            initial = item.chapter.title,
-            confirmText = "保存",
-            onConfirm = { t -> scope.launch { repo.renameChapter(item.chapter.id, t) } },
-            onDismiss = { showRenameChapter = null },
-        )
-    }
-
-    showDeleteChapter?.let { item ->
+    // ---------- 弹窗：移出书架 ----------
+    if (confirmRemoveShelf) {
         ConfirmDialog(
-            title = "删除「${item.chapter.title}」",
-            text = "该话的 ${item.pageCount} 张图片会一起进入回收站，保留 30 天，期间可以恢复。",
+            title = "移出书架？",
+            text = "移出后只取消它在「我的书架」里的展示，漫画作品、章节、图片和阅读记录都会保留，仍可在「全部漫画」中查看和阅读。",
+            confirmText = "移出",
+            onConfirm = {
+                confirmRemoveShelf = false
+                scope.launch {
+                    runCatching { repo.removeFromShelf(comicId) }
+                        .onSuccess { toast("已移出书架") }
+                        .onFailure { toast("移出失败：${it.message ?: "未知错误"}") }
+                }
+            },
+            onDismiss = { confirmRemoveShelf = false },
+        )
+    }
+
+    // ---------- 弹窗：删除漫画 ----------
+    if (confirmDeleteComic) {
+        val title = card?.comic?.title ?: ""
+        ConfirmDialog(
+            title = "删除《$title》？",
+            text = "这本漫画的全部章节和图片会进入回收站，保留 30 天，可在「我的 → 数据管理 → 回收站」恢复或彻底删除。",
             confirmText = "删除",
             destructive = true,
-            onConfirm = { scope.launch { repo.deleteChapter(item.chapter.id) } },
-            onDismiss = { showDeleteChapter = null },
+            onConfirm = {
+                confirmDeleteComic = false
+                scope.launch {
+                    runCatching { repo.deleteComic(comicId) }
+                        .onSuccess { onBack() }
+                        .onFailure { toast("删除失败：${it.message ?: "未知错误"}") }
+                }
+            },
+            onDismiss = { confirmDeleteComic = false },
         )
     }
 
-    if (showDeleteComic) {
-        comic?.let { c ->
-            ConfirmDialog(
-                title = "删除《${c.title}》",
-                text = "整本漫画（${localChapters.size} 话）会进入回收站，保留 30 天，期间可以恢复。",
-                confirmText = "删除",
-                destructive = true,
-                onConfirm = {
-                    scope.launch {
-                        repo.deleteComic(c.id)
-                        onBack()
-                    }
+    // ---------- 重命名章节 ----------
+    renameFor?.let { c ->
+        TextInputDialog(
+            title = "重命名章节",
+            label = "章节名称",
+            initial = c.chapter.title,
+            confirmText = "保存",
+            onConfirm = { newTitle ->
+                renameFor = null
+                scope.launch {
+                    runCatching { repo.renameChapter(c.chapter.id, newTitle) }
+                        .onFailure { toast("重命名失败：${it.message ?: "未知错误"}") }
+                }
+            },
+            onDismiss = { renameFor = null },
+        )
+    }
+
+    // ---------- 删除章节 ----------
+    deleteChapterFor?.let { c ->
+        ConfirmDialog(
+            title = "删除「${c.chapter.title}」？",
+            text = "这一话及其全部图片会进入回收站，保留 30 天，可在「我的 → 数据管理 → 回收站」恢复。",
+            confirmText = "删除",
+            destructive = true,
+            onConfirm = {
+                deleteChapterFor = null
+                scope.launch {
+                    runCatching { repo.deleteChapter(c.chapter.id) }
+                        .onSuccess { toast("已移入回收站") }
+                        .onFailure { toast("删除失败：${it.message ?: "未知错误"}") }
+                }
+            },
+            onDismiss = { deleteChapterFor = null },
+        )
+    }
+
+    // ---------- 作者：顶栏更多菜单 ----------
+    if (topMenuOpen && card != null) {
+        ActionSheet(
+            title = card.comic.title,
+            actions = listOf(
+                SheetAction("编辑漫画（封面 / 简介）") { onEditComic(comicId) },
+                SheetAction("导出这本书（ZIP）") {
+                    val safe = card.comic.title.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").ifBlank { "漫画" }
+                    exportLauncher.launch("$safe-${Format.dateCompact(System.currentTimeMillis())}.zip")
                 },
-                onDismiss = { showDeleteComic = false },
-            )
-        }
+                SheetAction("删除漫画（移入回收站）", destructive = true) { confirmDeleteComic = true },
+            ),
+            onDismiss = { topMenuOpen = false },
+        )
+    }
+
+    // ---------- 作者：章节行末菜单 ----------
+    chapterMenuFor?.let { c ->
+        ActionSheet(
+            title = c.chapter.title,
+            actions = listOf(
+                SheetAction("编辑章节与图片") { onOpenChapter(c.chapter.id) },
+                SheetAction("重命名") { renameFor = c },
+                SheetAction("删除这一话", destructive = true) { deleteChapterFor = c },
+            ),
+            onDismiss = { chapterMenuFor = null },
+        )
+    }
+
+    // ---------- 单本导出结果 ----------
+    exportResult?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { exportResult = null },
+            title = { Text(if (msg.startsWith("已导出")) "导出成功" else "导出未能完成") },
+            text = { Text(msg) },
+            confirmButton = { TextButton(onClick = { exportResult = null }) { Text("好的") } },
+        )
     }
 }
 
 @Composable
 private fun ChapterRow(
-    item: ChapterWithCount,
-    isDragging: Boolean,
-    dragEnabled: Boolean,
-    dragHandle: Modifier,
-    menuExpanded: Boolean,
-    onMenuClick: () -> Unit,
-    onDismissMenu: () -> Unit,
+    c: ChapterWithInfo,
+    imageStore: ImageStore,
+    isAuthor: Boolean,
+    canReorder: Boolean,
     onOpen: () -> Unit,
-    onEdit: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
+    onMenu: () -> Unit,
+    dragHandleModifier: Modifier,
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (isDragging) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
-        tonalElevation = if (isDragging) 6.dp else 0.dp,
-        shadowElevation = if (isDragging) 8.dp else 0.dp,
-        modifier = Modifier.fillMaxWidth(),
+    val thumb = c.firstPageFile?.let { imageStore.thumbFile(it) }?.takeIf { it.exists() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .padding(start = if (isAuthor) 4.dp else 16.dp, end = if (isAuthor) 4.dp else 16.dp, top = 5.dp, bottom = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        if (isAuthor) {
             Box(
-                modifier = dragHandle
-                    .size(44.dp)
-                    .then(if (!dragEnabled) Modifier else Modifier),
+                Modifier.width(30.dp).height(56.dp).then(dragHandleModifier),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     Icons.Default.Menu,
                     contentDescription = "拖动排序",
-                    tint = if (dragEnabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outlineVariant,
-                    modifier = Modifier.size(20.dp),
+                    tint = if (canReorder) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outlineVariant,
                 )
             }
-            Column(
-                Modifier
-                    .weight(1f)
-                    .clickable(onClick = onOpen)
-                    .padding(vertical = 10.dp),
-            ) {
-                Text(
-                    item.chapter.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    "${item.pageCount}张",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        }
+        CoverImage(thumb, Modifier.width(42.dp).aspectRatio(0.75f))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                c.chapter.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                if (c.pageCount == 0) "暂无内容" else "${c.pageCount} 张图片",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        ChapterStateBadge(c.readState)
+        if (isAuthor) {
+            IconButton(onClick = onMenu) {
+                Icon(Icons.Default.MoreVert, "章节菜单", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Box {
-                IconButton(onClick = onMenuClick) {
-                    Icon(Icons.Default.MoreVert, "更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                DropdownMenu(expanded = menuExpanded, onDismissRequest = onDismissMenu) {
-                    DropdownMenuItem(text = { Text("编辑图片与标题") }, onClick = onEdit)
-                    DropdownMenuItem(text = { Text("重命名") }, onClick = onRename)
-                    DropdownMenuItem(text = { Text("删除", color = MaterialTheme.colorScheme.error) }, onClick = onDelete)
-                }
-            }
+        } else {
+            Spacer(Modifier.width(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun ChapterStateBadge(state: Int) {
+    val (label, fg, bg) = when (state) {
+        ReadState.READ -> Triple("已读", MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.secondaryContainer)
+        ReadState.READING -> Triple("阅读中", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
+        else -> Triple("未读", MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.surfaceVariant)
+    }
+    Surface(shape = RoundedCornerShape(6.dp), color = bg, contentColor = fg) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+/** 点击详情大图后的全屏放大预览：黑底 Fit 居中，点击图片或左上角返回键关闭，返回后仍停留在详情页。 */
+@Composable
+private fun FullImagePreview(model: Any, onClose: () -> Unit) {
+    BackHandler { onClose() }
+    val context = LocalContext.current
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AsyncImage(
+            model = ImageRequest.Builder(context).data(model).crossfade(true).build(),
+            contentDescription = "详情大图全屏预览",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) { detectTapGestures(onTap = { onClose() }) },
+        )
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(8.dp),
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, "关闭预览", tint = Color.White)
         }
     }
 }

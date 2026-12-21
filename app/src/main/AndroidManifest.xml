@@ -2,9 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!--
-        漫藏完全离线运行：不声明 INTERNET 权限，也不需要账户或服务器。
-        图片通过系统照片/文件选择器由用户主动选择，不需要读取整个相册的权限。
+        漫藏 2.0：
+        - INTERNET 权限只用于「检查软件更新」时访问 GitHub Releases 的公开只读接口
+          （手动检查，或用户在设置中开启的每 24 小时一次的自动检查）。
+        - 不上传任何私人漫画、图片或阅读数据；断网时阅读、编辑、备份等全部功能照常可用。
+        - 图片与备份文件通过系统照片/文件选择器由用户主动选择，不需要读取整个相册的权限。
     -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name=".MancangApp"

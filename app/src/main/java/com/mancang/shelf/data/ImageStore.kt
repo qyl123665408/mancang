@@ -17,7 +17,8 @@ import java.util.UUID
  * 目录结构：
  *   files/library/{uuid}.{jpg|png|webp}   原图
  *   files/thumbs/{uuid}.jpg               缩略图（最长边 480px）
- *   files/covers/cover_{id}.jpg           封面（最长边 1200px）
+ *   files/covers/cover_{id}.jpg           书架封面（最长边 1200px，竖版 3:4）
+ *   files/covers/detail_{id}.jpg          详情大图（最长边 2000px，横版 5:4），2.0 新增，与书架封面同目录
  */
 class ImageStore(private val context: Context) {
     val libraryDir = File(context.filesDir, "library")
@@ -175,14 +176,14 @@ class ImageStore(private val context: Context) {
         return sample
     }
 
-    /** 从选择器返回的 Uri 保存自定义封面（缩放至最长边 1200px 的 JPEG）。 */
-    fun saveCoverFromUri(uri: Uri): String? {
-        val dst = File(coverDir, newName("cover_", "jpg"))
+    /** 从选择器返回的 Uri 保存自定义封面（书架封面最长边 1200px；详情大图传 maxSize = 2000、prefix = "detail_"）。 */
+    fun saveCoverFromUri(uri: Uri, maxSize: Int = 1200, prefix: String = "cover_"): String? {
+        val dst = File(coverDir, newName(prefix, "jpg"))
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-            val sample = calcSampleSize(bounds.outWidth, bounds.outHeight, 1200)
+            val sample = calcSampleSize(bounds.outWidth, bounds.outHeight, maxSize)
             val bmp = context.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
             } ?: return null
@@ -199,13 +200,13 @@ class ImageStore(private val context: Context) {
     }
 
     /** 把 library 里的某张漫画图片复制一份作为封面（原图之后被删除也不影响封面）。 */
-    fun saveCoverFromFile(src: File): String? {
+    fun saveCoverFromFile(src: File, maxSize: Int = 1200, prefix: String = "cover_"): String? {
         if (!src.exists()) return null
-        val dst = File(coverDir, newName("cover_", "jpg"))
+        val dst = File(coverDir, newName(prefix, "jpg"))
         var bmp: Bitmap? = null
         return try {
             val bounds = readBounds(src) ?: return null
-            val sample = calcSampleSize(bounds.first, bounds.second, 1200)
+            val sample = calcSampleSize(bounds.first, bounds.second, maxSize)
             bmp = BitmapFactory.decodeFile(
                 src.absolutePath,
                 BitmapFactory.Options().apply { inSampleSize = sample },
@@ -222,6 +223,9 @@ class ImageStore(private val context: Context) {
             runCatching { bmp?.recycle() }
         }
     }
+
+    /** 生成一个 covers 目录下不会重名的封面文件名（恢复备份、作者编辑保存时使用）。 */
+    fun newCoverName(prefix: String = "cover_"): String = newName(prefix, "jpg")
 
     private fun writeCoverBitmap(bmp: Bitmap, dst: File): Boolean {
         val rgb = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
