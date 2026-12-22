@@ -441,6 +441,17 @@ $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools
 - 关于与更新：真机两次点击「立即检查更新」——首次命中 GitHub 匿名接口限流，界面给出限流分类提示「GitHub 接口请求过于频繁（限流），请稍后再试」并记录最近尝试时间；v2.1.0 发布到 GitHub Releases 后额度重置再测，显示「当前已是最新版本（v2.1.0）」，记录「最近尝试：2026-12-22 11:31 / 最近成功：2026-12-22 11:31」。
 - 历史版本（v1.0.0 → v2.0.0 → v2.0.1）的迁移与功能实测记录保留在 [`代码说明与功能文档.md`](代码说明与功能文档.md) 第 8 章。
 
+---
+
+## v3.2.0 发布核对（2026-12-22）
+
+- **源码推送**：`main` 提交 `435606d9ed96a5268377af800c1cf5297d5a0699`（Git Data API 共 113 个 blob，无额外远端文件、大小 / 存在性 0 mismatch）包含 v3.2.0 源码、测试、全部文档、`release/mancang-v3.2.0.apk`、8 行 `release/SHA256SUMS.txt` 与 Pages 静态页；提交页 <https://github.com/qyl123665408/mancang/commit/435606d9ed96a5268377af800c1cf5297d5a0699>。
+- **GitHub Release**：Release id `493021897`，tag `v3.2.0`，标题「漫藏 v3.2.0 · 批量追加章节接口 V2 与 V1 兼容」，`draft=false` / `prerelease=false`，`published_at=2026-12-22T14:54:16Z`，目标提交 `435606d9…`，<https://github.com/qyl123665408/mancang/releases/tag/v3.2.0>；`/releases/latest` 已指向 v3.2.0。
+- **Release 附件**：`mancang-v3.2.0.apk`（asset id `922204642`，2,403,266 字节）、`SHA256SUMS.txt`（asset id `922204874`，688 字节，8 行）；直链 `https://github.com/qyl123665408/mancang/releases/download/v3.2.0/mancang-v3.2.0.apk` 实际回下载 SHA-256 `cc08a3cf161c49e95c77672a8c28bfae47d67ca3ebcbb852766ff3e73a6c138d` 与本地一致，SHA256SUMS 回下载与本地一致（SHA-256 `9664ec304253f16f5ebea179aa735ce58aba8d386a5351773caad05d8048d4bc`）。
+- **GitHub Pages**：Release 触发的 `publish-version.yml` run `51088218794` 成功（build job `157750979693`、deploy job `157751386622` 均 success）；线上 `https://qyl123665408.github.io/mancang/version.json` 已是 `schemaVersion=1 / packageName=com.mancang.shelf / channel=stable / versionName=3.2.0 / versionCode=8 / tag=v3.2.0 / publishedAt=2026-12-22T14:54:16Z`（HTTP 200、`application/json; charset=utf-8`、3408 字节、`Last-Modified: Tue, 22 Dec 2026 14:55:10 GMT`、ETag `"6b2a8f4e-d50"`，notes 截断 2000 字符）；站点首页 `https://qyl123665408.github.io/mancang/` HTTP 200（5987 字节，已含 V2 功能条目）。后续仅文档核对提交不改变 Pages 站点内容。
+- **真机在线核对说明**：v3.2.0 未在平板重走代理在线检查 UI（v3.1.0 已实测双渠道在线路径；v3.2.0 未改更新检查代码，线上清单字段由 Pages 工作流与 `generate_version.py verify-latest` 校验通过）。
+- **本地文档**：[`README.md`](README.md)、[`代码说明与功能文档.md`](代码说明与功能文档.md)（第 14 章）、[`docs/漫藏批量追加章节接口V2对接说明.md`](docs/漫藏批量追加章节接口V2对接说明.md)、[`docs/漫藏V1接口对接说明.md`](docs/漫藏V1接口对接说明.md)、[`docs/漫藏多话与多ZIP导入对接说明.md`](docs/漫藏多话与多ZIP导入对接说明.md) 均为 v3.2.0 最终内容。
+
 ## 开源依赖与许可
 
 | 组件 | 用途 | 许可 |
