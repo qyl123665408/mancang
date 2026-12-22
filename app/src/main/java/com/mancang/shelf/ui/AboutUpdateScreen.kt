@@ -32,6 +32,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -44,14 +45,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mancang.shelf.data.UpdateErrorKind
 import com.mancang.shelf.data.UpdateManager
 import com.mancang.shelf.data.UpdateState
 import com.mancang.shelf.data.UserPreferences
+import com.mancang.shelf.util.Format
 import kotlinx.coroutines.launch
 
 /**
- * 「我的」→ 关于与更新：动态读取实际版本号、手动检查更新、自动检查开关（默认关闭，开启后至少间隔 24 小时）、
- * 展示新版本号 / 更新内容，并通过系统浏览器打开 GitHub Release 页面下载。
+ * 「我的」→ 关于与更新（2.1）：
+ *  - 手动检查立即在后台发起：离开页面检查继续，检查中可「取消本次检查」；无论成功 / 失败 / 取消，结束后都会退出「正在检查」并允许重试；
+ *  - 分别展示最近尝试时间与最近成功时间；缓存的最新正式版离线也能看到；
+ *  - 区分断网 / 超时 / 限流 / 服务异常 / 解析失败；失败时仍提供「打开官方发布页」入口；
+ *  - 有新版本时可「忽略此版本」（「我的」不再提示）/「取消忽略」；
+ *  - 自动检查开关（默认关闭，开启后至少间隔 24 小时一次）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,12 +73,14 @@ fun AboutUpdateScreen(
     val state by updateManager.state.collectAsStateWithLifecycle()
     val autoCheck by prefs.updateAuto.collectAsStateWithLifecycle()
     val version = remember { updateManager.currentVersion() }
+    val lastTry = prefs.updateLastTryAt
+    val lastSuccess = prefs.updateLastSuccessAt
 
     fun openUrl(url: String) {
-        if (url.isBlank()) return
+        val target = url.ifBlank { UpdateManager.RELEASES_PAGE }
         scope.launch {
             try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } catch (e: ActivityNotFoundException) {
                 snackbarHostState.showSnackbar("没有可用的系统浏览器，无法打开链接")
             } catch (e: Exception) {
@@ -108,7 +117,7 @@ fun AboutUpdateScreen(
                     Text("版本 v$version", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "本地离线的私人漫画书架：把本地图片整理成「漫画 → 章节 → 图片」，支持双封面、个人书架、作者 / 读者模式、条漫阅读、回收站与 ZIP 备份恢复。",
+                        "本地离线的私人漫画书架：把本地图片整理成「漫画 → 章节 → 图片」，支持文件夹 / ZIP / CBZ 批量导入、章节封面、双封面、个人书架、作者 / 读者模式、条漫阅读进度百分比、回收站与 ZIP 备份恢复。",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -141,19 +150,26 @@ fun AboutUpdateScreen(
                             checked = autoCheck,
                             onCheckedChange = { checked ->
                                 prefs.setUpdateAuto(checked)
-                                if (checked) scope.launch { updateManager.checkNow() }
+                                if (checked) updateManager.checkNow()
                             },
                         )
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(
-                            onClick = { scope.launch { updateManager.checkNow() } },
-                            enabled = state != UpdateState.Checking,
-                        ) { Text(if (state == UpdateState.Checking) "正在检查…" else "立即检查更新") }
+                        if (state == UpdateState.Checking) {
+                            OutlinedButton(onClick = { updateManager.cancelCheck() }) { Text("取消本次检查") }
+                        } else {
+                            OutlinedButton(onClick = { updateManager.checkNow() }) { Text("立即检查更新") }
+                        }
                         Spacer(Modifier.width(12.dp))
                         Text("当前版本 v$version", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    Text(
+                        "离开本页后检查会在后台继续，结果保留在「我的」和本页。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
                     Spacer(Modifier.height(10.dp))
                     when (val s = state) {
                         UpdateState.Idle -> Text(
@@ -174,20 +190,32 @@ fun AboutUpdateScreen(
                         is UpdateState.Failed -> Column {
                             Text(s.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             Text(
-                                "离线阅读、编辑、备份等功能不受影响，可稍后再试。",
+                                when (s.kind) {
+                                    UpdateErrorKind.OFFLINE -> "离线阅读、编辑、备份等功能不受影响；联网后可重试，或直接打开发布页查看。"
+                                    UpdateErrorKind.TIMEOUT -> "网络较慢或请求超时，可稍后重试，或直接打开发布页查看。"
+                                    UpdateErrorKind.RATE_LIMIT -> "GitHub 接口对匿名请求限流（每小时 60 次），通常过一段时间后自动恢复。"
+                                    UpdateErrorKind.SERVICE -> "GitHub 服务暂时异常，通常稍后自动恢复。"
+                                    UpdateErrorKind.PARSE -> "返回内容无法解析，可稍后重试或到发布页手动查看。"
+                                    UpdateErrorKind.OTHER -> "可稍后重试，离线阅读、编辑、备份等功能不受影响。"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(onClick = { openUrl(UpdateManager.RELEASES_PAGE) }) { Text("打开官方发布页") }
                         }
                         is UpdateState.Available -> Column {
                             Text(
-                                "发现新版本 v${s.latestVersion}",
+                                if (s.ignored) "发现新版本 v${s.latestVersion}（已忽略提示）" else "发现新版本 v${s.latestVersion}",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             if (s.releaseName.isNotBlank() && s.releaseName != "v${s.latestVersion}") {
                                 Text(s.releaseName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (s.publishedAt.isNotBlank()) {
+                                Text("发布时间：${s.publishedAt.take(10)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (s.notes.isNotBlank()) {
                                 Spacer(Modifier.height(6.dp))
@@ -196,15 +224,34 @@ fun AboutUpdateScreen(
                                 Text(s.notes, style = MaterialTheme.typography.bodySmall)
                             }
                             Spacer(Modifier.height(10.dp))
-                            Button(onClick = { openUrl(s.releaseUrl) }) { Text("前往 GitHub 发布页下载") }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Button(onClick = { openUrl(s.releaseUrl) }) { Text("前往 GitHub 发布页下载") }
+                                Spacer(Modifier.width(8.dp))
+                                if (s.ignored) {
+                                    TextButton(onClick = { updateManager.unignoreVersion() }) { Text("取消忽略") }
+                                } else {
+                                    TextButton(onClick = { updateManager.ignoreVersion(s.latestVersion) }) { Text("忽略此版本") }
+                                }
+                            }
                             Text(
-                                "将通过系统浏览器打开官方发布页，下载 APK 后手动安装。",
+                                "将通过系统浏览器打开官方发布页，下载 APK 后手动安装。忽略后「我的」不再提示该版本，本页和发布页仍可查看。",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 4.dp),
                             )
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "最近尝试：" + if (lastTry > 0) Format.dateTime(lastTry) else "尚未检查",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "最近成功：" + if (lastSuccess > 0) Format.dateTime(lastSuccess) else "暂无成功记录",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             Text(

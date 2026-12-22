@@ -42,10 +42,13 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.mancang.shelf.AppContainer
 import com.mancang.shelf.MancangApp
+import com.mancang.shelf.data.ChapterCoverMode
+import com.mancang.shelf.data.ChapterWithInfo
 import com.mancang.shelf.data.ComicCard
 import com.mancang.shelf.data.ComicEntity
 import com.mancang.shelf.data.ImageStore
 import java.io.File
+import kotlin.math.roundToInt
 
 /** 取全局依赖容器。 */
 @Composable
@@ -228,16 +231,55 @@ fun CoverImage(
 fun coverFileFor(card: ComicCard, imageStore: ImageStore): File? =
     coverFileFor(card.comic, card.firstPageFile, imageStore)
 
+/** 章节列表缩略图展示结果：[fallback] 为 true 表示章节设置了自选封面但文件缺失或无法读取，已回退到默认规则（作者可见修复提示）。 */
+data class ChapterCover(val file: File?, val fallback: Boolean = false, val custom: Boolean = false)
+
+/** 取某张有效图片的展示文件：优先 480px 缩略图，缩略图缺失时退回原图（Coil 会按控件尺寸降采样）。 */
+fun pageThumbOrOriginal(pageFile: String?, imageStore: ImageStore): File? {
+    if (pageFile.isNullOrEmpty()) return null
+    val t = imageStore.thumbFile(pageFile)
+    if (t.exists() && t.length() > 0) return t
+    val p = imageStore.pageFile(pageFile)
+    return if (p.exists() && p.length() > 0) p else null
+}
+
+/** 旧接口（v2.0.1 名称）：按倒数第二张图片文件名取缩略图文件。 */
+fun chapterThumbFile(thumbPageFile: String?, imageStore: ImageStore): File? = pageThumbOrOriginal(thumbPageFile, imageStore)
+
 /**
- * 章节列表缩略图文件：传章节的 [ChapterWithInfo.thumbPageFile]（该话倒数第二张有效图片）。
- * 优先用导入时生成的 480px 缩略图；缩略图缺失时退回原图（Coil 会按控件尺寸降采样）。
+ * 2.1 章节封面规则（详情页目录、编辑页草稿预览共用）：
+ *  - 自选模式（CUSTOM）：使用 chapters.chapterCoverFileName 指向的 covers/chapter_xxx.jpg；
+ *    文件缺失或为空时回退到默认「倒数第二张」规则，并标记 fallback = true（作者界面提示修复/重新设置）；
+ *  - 自动首张（AUTO_FIRST）：该话第一张有效图片；
+ *  - 自动倒数第二张（AUTO_SECOND_LAST，默认）：该话倒数第二张有效图片（只有 1 张时即这唯一一张）。
+ * 排序、替换、删除或恢复备份后，图片张数与顺序变化会在下次查询时自动按规则重新计算。
  */
-fun chapterThumbFile(thumbPageFile: String?, imageStore: ImageStore): File? {
-    if (thumbPageFile.isNullOrEmpty()) return null
-    val t = imageStore.thumbFile(thumbPageFile)
-    if (t.exists()) return t
-    val p = imageStore.pageFile(thumbPageFile)
-    return if (p.exists()) p else null
+fun chapterCoverFor(c: ChapterWithInfo, imageStore: ImageStore): ChapterCover {
+    if (c.chapter.chapterCoverMode == ChapterCoverMode.CUSTOM) {
+        val name = c.chapter.chapterCoverFileName
+        if (!name.isNullOrEmpty()) {
+            val f = imageStore.coverFile(name)
+            if (f.exists() && f.length() > 0) return ChapterCover(f, fallback = false, custom = true)
+        }
+        return ChapterCover(pageThumbOrOriginal(c.thumbPageFile, imageStore), fallback = true)
+    }
+    if (c.chapter.chapterCoverMode == ChapterCoverMode.AUTO_FIRST) {
+        return ChapterCover(pageThumbOrOriginal(c.firstPageFile, imageStore))
+    }
+    return ChapterCover(pageThumbOrOriginal(c.thumbPageFile, imageStore))
+}
+
+/**
+ * 2.1 书架 / 继续阅读 / 阅读记录的进度文案：优先显示本话阅读百分比（退出时保存的那一次）；
+ * 旧记录没有百分比（null）时回退显示「第 N / M 张」。
+ */
+fun progressLabel(chapterPercent: Float?, pageIndexHint: Int, pageCount: Int): String {
+    if (chapterPercent != null) return "${(chapterPercent * 100f).roundToInt().coerceIn(0, 100)}%"
+    return if (pageCount > 0) {
+        "第 ${(pageIndexHint + 1).coerceIn(1, pageCount)} / $pageCount 张"
+    } else {
+        "第 ${pageIndexHint + 1} 张"
+    }
 }
 
 fun coverFileFor(comic: ComicEntity?, firstPageFile: String?, imageStore: ImageStore): File? {

@@ -118,7 +118,128 @@ fun readerProgressAt(
 }
 
 /**
- * 是否已经读到最后一页（用于标记「已读」）。
+ * 2.1 阅读进度（按显示高度统一计算，进度条与书架百分比共用同一规则）：
+ *  - 正文高度 = 各图片显示高度之和（显示高度 = 屏宽 × 图片高宽比），不含页间缝隙与话末卡片；
+ *  - 可滚动距离 = max(0, 正文高度 − 阅读视窗高度)；
+ *  - 当前位置百分比 = 已滚动正文距离 / 可滚动距离，限制在 0%..100%；
+ *  - 正文不足一屏（可滚动距离为 0）：内容成功显示后直接记为读完（由界面在布局完成后判定）。
+ */
+data class ReaderProgressPoint(
+    val pageIndex: Int,
+    /** 当前图片内部的阅读比例（0..1，按图片显示高度计），用于精确恢复 */
+    val pageOffsetRatio: Float,
+    /** 当前话的阅读百分比（0..1） */
+    val percent: Float,
+    /** 已滚动正文距离（像素，不含页间缝隙） */
+    val scrolledPx: Float,
+    /** 可滚动距离（像素）；为 0 表示正文不足一屏 */
+    val scrollablePx: Float,
+)
+
+/** 每张图片在屏宽 screenWidthPx 下的显示高度（像素）。 */
+fun pageDisplayHeights(pages: List<PageEntity>, screenWidthPx: Int): FloatArray =
+    FloatArray(pages.size) { i -> (screenWidthPx.coerceAtLeast(1) * pageHeightRatio(pages[i])).coerceAtLeast(1f) }
+
+/** 正文总高度（像素，不含页间缝隙与话末卡片）。 */
+fun readerContentHeight(pages: List<PageEntity>, screenWidthPx: Int): Float {
+    var total = 0f
+    for (p in pages) total += (screenWidthPx.coerceAtLeast(1) * pageHeightRatio(p)).coerceAtLeast(1f)
+    return total
+}
+
+/** 可滚动距离 = max(0, 正文总高度 − 视窗高度)。 */
+fun readerScrollableDistance(totalContentPx: Float, viewportPx: Float): Float =
+    (totalContentPx - viewportPx).coerceAtLeast(0f)
+
+/**
+ * 当前滚动位置 → 阅读进度点。
+ * [firstVisibleItemIndex] / [firstVisibleItemScrollOffset] 取自 LazyListState。
+ * 当首项已是话末卡片（下标 ≥ items.size）时，视为正文已全部滚过：百分比 100%，定位到最后一张图末尾。
+ */
+fun readerProgressPoint(
+    items: List<ReaderItem>,
+    pages: List<PageEntity>,
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    screenWidthPx: Int,
+    viewportPx: Float,
+): ReaderProgressPoint? {
+    if (items.isEmpty() || pages.isEmpty()) return null
+    val widths = screenWidthPx.coerceAtLeast(1)
+    val heights = pageDisplayHeights(pages, widths)
+    var total = 0f
+    for (h in heights) total += h
+    val scrollable = readerScrollableDistance(total, viewportPx)
+
+    if (firstVisibleItemIndex >= items.size) {
+        val last = pages.lastIndex
+        return ReaderProgressPoint(
+            pageIndex = last,
+            pageOffsetRatio = 1f,
+            percent = 1f,
+            scrolledPx = total,
+            scrollablePx = scrollable,
+        )
+    }
+    val item = items[firstVisibleItemIndex.coerceAtLeast(0)]
+    val pageIdx = item.pageIndex.coerceIn(0, pages.lastIndex)
+    val pageH = heights[pageIdx]
+    var pageTop = 0f
+    for (i in 0 until pageIdx) pageTop += heights[i]
+    val tileH = pageH * item.heightFraction
+    // 列表项内偏移包含最后一块后面的页间缝隙；计算正文距离时只取本块内容高度
+    val withinTile = firstVisibleItemScrollOffset.coerceIn(0, tileH.toInt().coerceAtLeast(0)).toFloat()
+    val withinPage = (item.topFraction * pageH + withinTile).coerceIn(0f, pageH)
+    val scrolled = (pageTop + withinPage).coerceIn(0f, total)
+    val percent = if (scrollable <= 0f) 1f else (scrolled / scrollable).coerceIn(0f, 1f)
+    val ratio = if (pageH <= 0f) 0f else (withinPage / pageH).coerceIn(0f, 1f)
+    return ReaderProgressPoint(pageIdx, ratio, percent, scrolled, scrollable)
+}
+
+/**
+ * 拖动进度滑块后，按相同比例反算目标位置：返回 (LazyColumn 列表项下标, 项内像素偏移)，直接交给 scrollToItem。
+ * [percent] 为 0..1；可滚动距离为 0 时回到顶部。
+ */
+fun readerTargetForPercent(
+    items: List<ReaderItem>,
+    pages: List<PageEntity>,
+    percent: Float,
+    screenWidthPx: Int,
+    viewportPx: Float,
+): Pair<Int, Int>? {
+    if (items.isEmpty() || pages.isEmpty()) return null
+    val widths = screenWidthPx.coerceAtLeast(1)
+    val heights = pageDisplayHeights(pages, widths)
+    var total = 0f
+    for (h in heights) total += h
+    val scrollable = readerScrollableDistance(total, viewportPx)
+    if (scrollable <= 0f) return 0 to 0
+    val target = (percent.coerceIn(0f, 1f) * scrollable).coerceIn(0f, total)
+    var acc = 0f
+    var pageIdx = pages.lastIndex
+    for (i in pages.indices) {
+        if (target < acc + heights[i] || i == pages.lastIndex) {
+            pageIdx = i
+            break
+        }
+        acc += heights[i]
+    }
+    val within = (target - acc).coerceIn(0f, heights[pageIdx])
+    val ratio = if (heights[pageIdx] <= 0f) 0f else within / heights[pageIdx]
+    return initialReaderPosition(items, pages, pageIdx, ratio, widths)
+}
+
+/**
+ * 是否已经读到末尾（最后一张图的底边进入可读区域）：
+ *  - 可滚动距离 > 0：已滚动正文距离不小于可滚动距离（容差 1px，避免浮点误差）；
+ *  - 可滚动距离 = 0（正文不足一屏）：由界面在内容成功显示后直接判定为读完（本函数返回 false，调用方另行处理）。
+ */
+fun readerReachedContentEnd(point: ReaderProgressPoint): Boolean {
+    if (point.scrollablePx <= 0f) return false
+    return point.scrolledPx >= point.scrollablePx - 1f
+}
+
+/** 是否已经读到最后一页（用于标记「已读」）。
  *  - 第一可见项就在最后一页：普通页滚到最后一页顶部即算读到；
  *  - 或者已经滚到底（atEnd，不能再往下滚）且最后一个可见项在最后一页：
  *    前面是超长图、最后一页较短时，滚到底后第一可见项仍可能是上一张超长图的分区，

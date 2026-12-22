@@ -79,6 +79,10 @@ interface ComicDao {
     @Query("SELECT * FROM comics WHERE id = :id AND deletedAt IS NULL")
     suspend fun getActiveById(id: Long): ComicEntity?
 
+    /** 2.1：按书名查找有效漫画（导入时提示同名作品候选）。 */
+    @Query("SELECT * FROM comics WHERE deletedAt IS NULL AND title = :title ORDER BY sortOrder ASC, id ASC")
+    suspend fun getActiveByTitle(title: String): List<ComicEntity>
+
     @Query("SELECT * FROM comics WHERE id = :id")
     suspend fun getAnyById(id: Long): ComicEntity?
 
@@ -148,10 +152,11 @@ interface ChapterDao {
     fun observeActiveWithCount(comicId: Long): Flow<List<ChapterWithCount>>
 
     /**
-     * 详情页章节目录：一条 SQL 同时取出图片张数、章节缩略图与阅读状态，不再对每一话单独查询数据库。
+     * 详情页章节目录：一条 SQL 同时取出图片张数、两种自动规则所需的图片文件名与阅读状态，不再对每一话单独查询数据库。
      *
-     * 章节缩略图取该话的**倒数第二张**有效图片（按 sortOrder、id 升序数）；只有 1 张时取这唯一一张，
+     * 章节缩略图默认取该话的**倒数第二张**有效图片（按 sortOrder、id 升序数）；只有 1 张时取这唯一一张，
      * 空章节为 NULL。实现：按倒序取「第 2 条」（OFFSET 1），没有（即只有 0~1 张）再退回「第 1 条」。
+     * firstPageFile 为该话第一张有效图片（2.1 章节封面「自动首张」规则使用）。
      */
     @Query(
         "SELECT ch.*, " +
@@ -162,6 +167,8 @@ interface ChapterDao {
             "(SELECT p.fileName FROM pages p WHERE p.chapterId = ch.id AND p.deletedAt IS NULL " +
             " ORDER BY p.sortOrder DESC, p.id DESC LIMIT 1)" +
             ") AS thumbPageFile, " +
+            "(SELECT p.fileName FROM pages p WHERE p.chapterId = ch.id AND p.deletedAt IS NULL " +
+            " ORDER BY p.sortOrder ASC, p.id ASC LIMIT 1) AS firstPageFile, " +
             "COALESCE((SELECT rs.state FROM chapter_read_state rs WHERE rs.chapterId = ch.id), 0) AS readState " +
             "FROM chapters ch WHERE ch.comicId = :comicId AND ch.deletedAt IS NULL ORDER BY ch.sortOrder ASC, ch.id ASC"
     )
@@ -170,8 +177,15 @@ interface ChapterDao {
     @Query("SELECT * FROM chapters WHERE comicId = :comicId AND deletedAt IS NULL ORDER BY sortOrder ASC, id ASC")
     suspend fun getActive(comicId: Long): List<ChapterEntity>
 
+    /** 2.1：全部章节（含回收站）引用的自选封面文件名，用于清理孤立文件白名单。 */
+    @Query("SELECT DISTINCT chapterCoverFileName FROM chapters WHERE chapterCoverFileName IS NOT NULL")
+    suspend fun getAllChapterCoverNames(): List<String>
+
     @Query("SELECT * FROM chapters WHERE deletedAt IS NULL ORDER BY comicId ASC, sortOrder ASC, id ASC")
     suspend fun getAllActive(): List<ChapterEntity>
+
+    @Query("SELECT * FROM chapters WHERE comicId = :comicId")
+    suspend fun getAllByComic(comicId: Long): List<ChapterEntity>
 
     @Query("SELECT * FROM chapters WHERE id = :id AND deletedAt IS NULL")
     suspend fun getActiveById(id: Long): ChapterEntity?
@@ -193,6 +207,10 @@ interface ChapterDao {
 
     @Query("UPDATE chapters SET title = :title, updatedAt = :now WHERE id = :id")
     suspend fun updateTitle(id: Long, title: String, now: Long)
+
+    /** 2.1：保存章节封面规则与自选封面文件名（mode = CUSTOM 时 fileName 非空；其它模式为 NULL）。 */
+    @Query("UPDATE chapters SET chapterCoverMode = :mode, chapterCoverFileName = :fileName, updatedAt = :now WHERE id = :id")
+    suspend fun updateChapterCover(id: Long, mode: Int, fileName: String?, now: Long)
 
     @Query("UPDATE chapters SET sortOrder = :sortOrder WHERE id = :id")
     suspend fun updateSortOrder(id: Long, sortOrder: Int)

@@ -159,13 +159,17 @@ fun PageEditScreen(
     }
 
     fun exitOrConfirm() {
+        // 2.1：保存提交期间禁用返回与放弃
+        if (vm.saving) return
         if (vm.isDirty) showDiscard = true else {
-            vm.discard()
+            if (!vm.discard()) return
             onBack()
         }
     }
 
-    BackHandler { exitOrConfirm() }
+    // 2.1：保存中拦截系统返回键（不退出、不放弃）
+    BackHandler(enabled = vm.saving) { /* 保存中禁用返回 */ }
+    BackHandler(enabled = !vm.saving) { exitOrConfirm() }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -180,21 +184,21 @@ fun PageEditScreen(
                 },
                 navigationIcon = {
                     if (selecting) {
-                        IconButton(onClick = {
+                        IconButton(enabled = !vm.saving, onClick = {
                             selecting = false
                             selected = emptySet()
                         }) { Icon(Icons.Default.Close, "退出批量选择") }
                     } else {
-                        IconButton(onClick = { exitOrConfirm() }) { Icon(Icons.Default.ArrowBack, "返回") }
+                        IconButton(enabled = !vm.saving, onClick = { exitOrConfirm() }) { Icon(Icons.Default.ArrowBack, "返回") }
                     }
                 },
                 actions = {
                     if (selecting) {
-                        TextButton(onClick = {
+                        TextButton(enabled = !vm.saving, onClick = {
                             selected = if (selected.size == drafts.size) emptySet() else drafts.map { it.uid }.toSet()
                         }) { Text(if (selected.size == drafts.size && drafts.isNotEmpty()) "取消全选" else "全选") }
                         TextButton(
-                            enabled = selected.isNotEmpty(),
+                            enabled = selected.isNotEmpty() && !vm.saving,
                             onClick = {
                                 vm.removeDrafts(selected)
                                 selected = emptySet()
@@ -203,14 +207,14 @@ fun PageEditScreen(
                         ) {
                             Text(
                                 "删除所选",
-                                color = if (selected.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                                color = if (selected.isNotEmpty() && !vm.saving) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
                             )
                         }
                     } else {
                         TextButton(
-                            enabled = vm.loaded && !vm.busy && !vm.missing,
+                            enabled = vm.loaded && !vm.busy && !vm.missing && !vm.saving && !vm.saved,
                             onClick = { vm.save { vm.discard(); onBack() } },
-                        ) { Text("保存", fontWeight = FontWeight.SemiBold) }
+                        ) { Text(if (vm.saving) "保存中…" else "保存", fontWeight = FontWeight.SemiBold) }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -224,13 +228,13 @@ fun PageEditScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        OutlinedButton(onClick = { vm.sortByFileName() }, enabled = drafts.size > 1, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                        OutlinedButton(onClick = { vm.sortByFileName() }, enabled = drafts.size > 1 && !vm.saving && !vm.busy, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
                             Text("文件名排序", maxLines = 1, fontSize = 13.sp)
                         }
-                        OutlinedButton(onClick = { vm.reverse() }, enabled = drafts.size > 1, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                        OutlinedButton(onClick = { vm.reverse() }, enabled = drafts.size > 1 && !vm.saving && !vm.busy, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
                             Text("反转顺序", maxLines = 1, fontSize = 13.sp)
                         }
-                        Button(onClick = onPreview, enabled = drafts.isNotEmpty(), modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                        Button(onClick = onPreview, enabled = drafts.isNotEmpty() && !vm.saving && !vm.busy, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
                             Text("预览", maxLines = 1, fontSize = 13.sp)
                         }
                     }
@@ -239,7 +243,35 @@ fun PageEditScreen(
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (vm.busy || vm.saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+            // 2.1：保存失败横幅（原稿与草稿保留，可重试或明确放弃）
+            vm.saveError?.let { err ->
+                Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text("保存失败：$err", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                        Text(
+                            "原稿完整保留，草稿也没有丢失，可以重试或放弃本次修改。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { vm.clearSaveError() }) { Text("关闭") }
+                            TextButton(onClick = { if (vm.discard()) onBack() }) { Text("放弃修改") }
+                            TextButton(onClick = { vm.clearSaveError(); vm.save { vm.discard(); onBack() } }) { Text("重试保存") }
+                        }
+                    }
+                }
+            }
+            if (vm.saving) {
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "正在保存…保存完成前不能返回、放弃或修改图片",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+            }
 
             when {
                 vm.missing -> {
@@ -258,6 +290,7 @@ fun PageEditScreen(
                         onValueChange = { vm.updateTitle(it) },
                         label = { Text("章节标题") },
                         singleLine = true,
+                        enabled = vm.canEdit,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                     Row(
@@ -265,7 +298,9 @@ fun PageEditScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "共 ${drafts.size} 张" + if (vm.coverSourceFile != null) " · 已指定封面" else "",
+                            "共 ${drafts.size} 张" +
+                                (if (vm.coverSourceFile != null) " · 已指定书架封面" else "") +
+                                (if (vm.chapterCoverSourceFile != null) " · 已指定章节封面" else ""),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
@@ -276,7 +311,7 @@ fun PageEditScreen(
                                     selecting = true
                                     selected = emptySet()
                                 },
-                                enabled = drafts.isNotEmpty(),
+                                enabled = drafts.isNotEmpty() && !vm.saving && !vm.busy,
                             ) { Text("批量选择") }
                         }
                     }
@@ -312,7 +347,7 @@ fun PageEditScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             gridItemsIndexed(drafts, key = { _, d -> d.uid }) { index, d ->
-                                ReorderableItem(reorderState, key = d.uid, enabled = !selecting) { isDragging ->
+                                ReorderableItem(reorderState, key = d.uid, enabled = !selecting && !vm.saving && !vm.busy) { isDragging ->
                                     PageTile(
                                         draft = d,
                                         index = index,
@@ -321,8 +356,10 @@ fun PageEditScreen(
                                         selecting = selecting,
                                         selected = d.uid in selected,
                                         isCover = vm.coverSourceFile == d.fileName,
-                                        dragHandle = Modifier.longPressDraggableHandle(),
+                                        isChapterCover = vm.chapterCoverSourceFile == d.fileName,
+                                        dragHandle = if (!vm.saving && !vm.busy) Modifier.longPressDraggableHandle() else Modifier,
                                         onClick = {
+                                            if (vm.saving || vm.busy) return@PageTile
                                             if (selecting) {
                                                 selected = if (d.uid in selected) selected - d.uid else selected + d.uid
                                             } else {
@@ -375,9 +412,13 @@ fun PageEditScreen(
                     pendingReplaceUid = menuDraft.uid
                     replacePicker.launch(arrayOf("image/*"))
                 },
-                SheetAction("设为漫画封面") {
+                SheetAction("设为书架封面") {
                     menuUid = null
                     vm.setCover(menuDraft.uid)
+                },
+                SheetAction("设为章节封面（使用这张图）") {
+                    menuUid = null
+                    vm.setChapterCover(menuDraft.uid)
                 },
                 SheetAction("删除这张图片", destructive = true) {
                     menuUid = null
@@ -420,6 +461,7 @@ private fun PageTile(
     selecting: Boolean,
     selected: Boolean,
     isCover: Boolean,
+    isChapterCover: Boolean,
     dragHandle: Modifier,
     onClick: () -> Unit,
 ) {
@@ -453,7 +495,14 @@ private fun PageTile(
             Box(
                 Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.primary).padding(horizontal = 5.dp, vertical = 2.dp),
             ) {
-                Text("封面", color = MaterialTheme.colorScheme.onPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text("书架封面", color = MaterialTheme.colorScheme.onPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (isChapterCover) {
+            Box(
+                Modifier.align(Alignment.TopStart).padding(start = 4.dp, top = 22.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.tertiary).padding(horizontal = 5.dp, vertical = 2.dp),
+            ) {
+                Text("章节封面", color = MaterialTheme.colorScheme.onTertiary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         if (draft.isNew) {

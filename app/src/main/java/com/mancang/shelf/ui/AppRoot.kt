@@ -1,13 +1,20 @@
 package com.mancang.shelf.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
@@ -17,8 +24,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.mancang.shelf.data.AppMode
+import com.mancang.shelf.data.ImportJob
+import com.mancang.shelf.data.ImportJobChapter
 import com.mancang.shelf.ui.theme.ManCangTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 应用内的页面。使用轻量的返回栈管理，不依赖第三方导航库。 */
@@ -36,6 +46,12 @@ sealed interface Screen {
 
     /** 作者编辑页：comicId = null 表示新建漫画 */
     data class ComicEditor(val comicId: Long? = null) : Screen
+
+    /** 2.1：章节封面设置页（仅作者） */
+    data class ChapterCover(val chapterId: Long) : Screen
+
+    /** 2.1：批量导入预览 / 进度页（仅作者） */
+    data object Import : Screen
 }
 
 /**
@@ -44,7 +60,7 @@ sealed interface Screen {
  * 不展示备份 / 恢复 / 回收站 / 清理入口（备份与仓库层同样有作者守卫）。
  */
 private fun Screen.authorOnly(): Boolean = when (this) {
-    is Screen.Editor, is Screen.EditPreview, is Screen.ComicEditor, Screen.Trash -> true
+    is Screen.Editor, is Screen.EditPreview, is Screen.ComicEditor, Screen.Trash, is Screen.ChapterCover, Screen.Import -> true
     else -> false
 }
 
@@ -55,8 +71,10 @@ fun ManCangRoot() {
     val imageStore = container.imageStore
     val prefs = container.prefs
     val backup = container.backup
+    val importer = container.importer
     val updateManager = container.updateManager
     val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     val themeMode by prefs.themeMode.collectAsStateWithLifecycle()
     val mode by prefs.mode.collectAsStateWithLifecycle()
@@ -72,27 +90,83 @@ fun ManCangRoot() {
         key = "chapter_editor",
         factory = viewModelFactory { initializer { EditorViewModel(repo) } },
     )
+    // 2.1：批量导入状态机在根部创建，离开预览 / 进度页后任务与进度仍保留
+    val importVm: ImportViewModel = viewModel(
+        key = "bulk_import",
+        factory = viewModelFactory { initializer { ImportViewModel(repo, importer) } },
+    )
 
-    // 底部导航当前栏与书架排序方式提升到根部保存：进入详情 / 阅读 / 设置再返回时不会跳回第一栏
+    // 底部导航当前栏、书架排序方式与三栏的列表 / 搜索状态提升到根部保存：进入详情 / 阅读 / 设置再返回时不会丢失
     var mainTab by rememberSaveable { mutableIntStateOf(0) }
     var shelfSort by rememberSaveable { mutableIntStateOf(ShelfSort.RECENT) }
+    val uiState = remember { MainUiState() }
 
-    // 启动时自动清理回收站里超过 30 天的内容；开启了自动检查更新时按 24 小时间隔检查一次
+    // 未完成的导入任务（顶部横幅 + 启动时弹窗）
+    var pendingJob by remember { mutableStateOf<ImportJob?>(null) }
+    var showPendingDialog by remember { mutableStateOf(false) }
+    var discardTarget by remember { mutableStateOf<ImportJob?>(null) }
+
+    // 追加章节的目标作品：选完文件夹 / 压缩包后按目标作品扫描查重
+    var appendComicId by remember { mutableStateOf<Long?>(null) }
+
+    val stack = remember { mutableStateListOf<Screen>(Screen.Main) }
+    fun push(screen: Screen) {
+        // 界面 / 导航层限制：读者模式不能进入作者编辑、导入、章节封面、备份恢复与回收站页面
+        if (screen.authorOnly() && !isAuthor) return
+        stack.add(screen)
+    }
+    fun pop() {
+        if (stack.size > 1) stack.removeAt(stack.lastIndex)
+    }
+
+    fun refreshPending() {
+        scope.launch {
+            val jobs = withContext(Dispatchers.IO) { runCatching { importer.listPendingJobs() }.getOrElse { emptyList() } }
+            pendingJob = jobs.firstOrNull()
+        }
+    }
+
+    // 文件夹选择器：新建导入（追加目标为空）或追加到指定作品
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            val target = appendComicId
+            appendComicId = null
+            if (target != null) importVm.scanAppendFolder(target, uri) else importVm.scanFolder(uri)
+            push(Screen.Import)
+        } else {
+            appendComicId = null
+        }
+    }
+    // ZIP / CBZ 选择器
+    val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val target = appendComicId
+            appendComicId = null
+            if (target != null) importVm.scanAppendZip(target, uri, null) else importVm.scanZip(uri, null)
+            push(Screen.Import)
+        } else {
+            appendComicId = null
+        }
+    }
+
+    // 启动时自动清理回收站里超过 30 天的内容；开启了自动检查更新时按 24 小时间隔检查一次；
+    // 发现未完成的导入任务时提示「继续 / 丢弃」
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { runCatching { repo.purgeExpired() } }
         runCatching { updateManager.maybeAutoCheck() }
+        val jobs = withContext(Dispatchers.IO) { runCatching { importer.listPendingJobs() }.getOrElse { emptyList() } }
+        if (jobs.isNotEmpty()) {
+            pendingJob = jobs.first()
+            showPendingDialog = true
+        }
+    }
+    // 从导入页 / 数据管理返回后刷新未完成任务横幅
+    LaunchedEffect(stack.lastOrNull()) {
+        val jobs = withContext(Dispatchers.IO) { runCatching { importer.listPendingJobs() }.getOrElse { emptyList() } }
+        pendingJob = jobs.firstOrNull()
     }
 
     ManCangTheme(darkTheme = darkTheme) {
-        val stack = remember { mutableStateListOf<Screen>(Screen.Main) }
-        fun push(screen: Screen) {
-            // 界面 / 导航层限制：读者模式不能进入作者编辑、备份恢复与回收站页面
-            if (screen.authorOnly() && !isAuthor) return
-            stack.add(screen)
-        }
-        fun pop() {
-            if (stack.size > 1) stack.removeAt(stack.lastIndex)
-        }
         // 如果模式被切回读者，自动退出所有仅作者可用的页面（双重保险）
         LaunchedEffect(isAuthor) {
             if (!isAuthor) {
@@ -106,12 +180,30 @@ fun ManCangRoot() {
                 repo = repo,
                 imageStore = imageStore,
                 prefs = prefs,
+                updateManager = updateManager,
                 tab = mainTab,
                 onTabChange = { mainTab = it },
                 shelfSort = shelfSort,
                 onShelfSortChange = { shelfSort = it },
+                uiState = uiState,
+                pendingJob = if (isAuthor) pendingJob else null,
                 onOpenComic = { push(Screen.Detail(it)) },
                 onCreateComic = { push(Screen.ComicEditor(null)) },
+                onImportFolder = {
+                    appendComicId = null
+                    folderPicker.launch(null)
+                },
+                onImportZip = {
+                    appendComicId = null
+                    zipPicker.launch(arrayOf("application/zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/octet-stream", "*/*"))
+                },
+                onResumeImport = {
+                    pendingJob?.let { job ->
+                        importVm.resumeJob(job.id)
+                        push(Screen.Import)
+                    }
+                },
+                onDiscardImport = { discardTarget = pendingJob },
                 onOpenReader = { comicId, chapterId -> push(Screen.Reader(comicId, chapterId)) },
                 onOpenReadingSettings = { push(Screen.ReadingSettings) },
                 onOpenDataManage = { push(Screen.DataManage) },
@@ -124,9 +216,19 @@ fun ManCangRoot() {
                 imageStore = imageStore,
                 backup = backup,
                 isAuthor = isAuthor,
+                uiState = uiState.detail(current.comicId),
                 onBack = { pop() },
                 onOpenReader = { comicId, chapterId -> push(Screen.Reader(comicId, chapterId)) },
                 onOpenChapter = { push(Screen.Editor(it)) },
+                onOpenChapterCover = { push(Screen.ChapterCover(it)) },
+                onAppendFolder = { comicId ->
+                    appendComicId = comicId
+                    folderPicker.launch(null)
+                },
+                onAppendZip = { comicId ->
+                    appendComicId = comicId
+                    zipPicker.launch(arrayOf("application/zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/octet-stream", "*/*"))
+                },
                 onEditComic = { push(Screen.ComicEditor(it)) },
             )
 
@@ -135,7 +237,7 @@ fun ManCangRoot() {
                 vm = editorVm,
                 imageStore = imageStore,
                 onBack = { pop() },
-                onPreview = { push(Screen.EditPreview(current.chapterId)) },
+                onPreview = { if (!editorVm.saving) push(Screen.EditPreview(current.chapterId)) },
             )
 
             is Screen.EditPreview -> EditPreviewScreen(
@@ -151,13 +253,41 @@ fun ManCangRoot() {
                 onBack = { pop() },
             )
 
+            is Screen.ChapterCover -> ChapterCoverScreen(
+                chapterId = current.chapterId,
+                repo = repo,
+                imageStore = imageStore,
+                onBack = { pop() },
+            )
+
+            Screen.Import -> ImportPreviewScreen(
+                vm = importVm,
+                repo = repo,
+                onBack = { pop() },
+                onOpenComic = { id ->
+                    // 用作品详情替换导入页
+                    if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
+                    push(Screen.Detail(id))
+                },
+                onOpenRestore = {
+                    pop()
+                    push(Screen.DataManage)
+                },
+            )
+
             Screen.Trash -> TrashScreen(repo = repo, onBack = { pop() })
 
             Screen.DataManage -> DataManageScreen(
                 repo = repo,
+                imageStore = imageStore,
                 backup = backup,
+                importer = importer,
                 isAuthor = isAuthor,
                 onOpenTrash = { push(Screen.Trash) },
+                onResumeJob = { jobId ->
+                    importVm.resumeJob(jobId)
+                    push(Screen.Import)
+                },
                 onBack = { pop() },
             )
 
@@ -171,6 +301,49 @@ fun ManCangRoot() {
                 imageStore = imageStore,
                 onBack = { pop() },
                 onSaved = { id -> onComicEditSaved(stack, current.comicId, id, ::pop, ::push) },
+            )
+        }
+
+        // 启动时发现未完成的导入任务：提示继续或丢弃
+        val job = pendingJob
+        if (showPendingDialog && job != null && stack.last() == Screen.Main) {
+            val done = job.chapters.count { it.status == ImportJobChapter.STATUS_STAGED }
+            val total = job.chapters.size
+            AlertDialog(
+                onDismissRequest = { showPendingDialog = false },
+                title = { Text("发现未完成的导入任务") },
+                text = {
+                    Text("《${job.title.ifBlank { job.sourceName }}》上次导入到 $done / $total 话。可以继续导入（已提交的章节不会重复写入），或丢弃该任务。")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showPendingDialog = false
+                        importVm.resumeJob(job.id)
+                        push(Screen.Import)
+                    }) { Text("继续导入") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        showPendingDialog = false
+                        discardTarget = job
+                    }) { Text("丢弃任务") }
+                },
+            )
+        }
+        discardTarget?.let { job ->
+            ConfirmDialog(
+                title = "丢弃未完成的导入任务？",
+                text = "《${job.title.ifBlank { job.sourceName }}》已暂存的图片会被删除；已经导入到书库的内容不受影响。",
+                confirmText = "丢弃",
+                destructive = true,
+                onConfirm = {
+                    discardTarget = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) { runCatching { importer.discardJob(job.id) } }
+                        refreshPending()
+                    }
+                },
+                onDismiss = { discardTarget = null },
             )
         }
     }

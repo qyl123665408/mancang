@@ -24,6 +24,18 @@ enum class AppMode(val value: Int) {
  *  - update_auto           自动检查更新：默认关闭
  *  - update_last_check     上次检查更新的时间戳（开启自动检查后至少间隔 24 小时）
  */
+/** 2.1：最近一次检查更新的结果缓存（成功获取到的最新正式版），用于「我的」提示与离线查看。 */
+data class CachedRelease(
+    val tag: String = "",
+    val name: String = "",
+    val notes: String = "",
+    val url: String = "",
+    val publishedAt: String = "",
+) {
+    val latestVersion: String get() = tag.removePrefix("v").removePrefix("V")
+    val valid: Boolean get() = tag.isNotBlank()
+}
+
 class UserPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -65,10 +77,44 @@ class UserPreferences(context: Context) {
     }
 
     var lastUpdateCheckAt: Long
-        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+        get() = prefs.getLong(KEY_UPDATE_LAST_TRY, prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L))
         set(value) {
-            prefs.edit().putLong(KEY_LAST_UPDATE_CHECK, value).apply()
+            prefs.edit().putLong(KEY_UPDATE_LAST_TRY, value).putLong(KEY_LAST_UPDATE_CHECK, value).apply()
         }
+
+    /** 2.1：最近一次检查尝试的时间（无论成功失败）。 */
+    var updateLastTryAt: Long
+        get() = lastUpdateCheckAt
+        set(value) { lastUpdateCheckAt = value }
+
+    /** 2.1：最近一次成功检查的时间（0 表示从未成功）。 */
+    var updateLastSuccessAt: Long
+        get() = prefs.getLong(KEY_UPDATE_LAST_SUCCESS, 0L)
+        set(value) { prefs.edit().putLong(KEY_UPDATE_LAST_SUCCESS, value).apply() }
+
+    /** 2.1：缓存的最新正式版（成功检查后写入）。 */
+    fun cachedRelease(): CachedRelease = CachedRelease(
+        tag = prefs.getString(KEY_CACHE_TAG, "") ?: "",
+        name = prefs.getString(KEY_CACHE_NAME, "") ?: "",
+        notes = prefs.getString(KEY_CACHE_NOTES, "") ?: "",
+        url = prefs.getString(KEY_CACHE_URL, "") ?: "",
+        publishedAt = prefs.getString(KEY_CACHE_PUBLISHED, "") ?: "",
+    )
+
+    fun saveCachedRelease(r: CachedRelease) {
+        prefs.edit()
+            .putString(KEY_CACHE_TAG, r.tag)
+            .putString(KEY_CACHE_NAME, r.name)
+            .putString(KEY_CACHE_NOTES, r.notes)
+            .putString(KEY_CACHE_URL, r.url)
+            .putString(KEY_CACHE_PUBLISHED, r.publishedAt)
+            .apply()
+    }
+
+    /** 2.1：用户选择忽略的新版本号（去掉 v 前缀，如 "2.1.0"）；空串表示没有忽略。 */
+    var updateIgnoredVersion: String
+        get() = prefs.getString(KEY_UPDATE_IGNORED, "") ?: ""
+        set(value) { prefs.edit().putString(KEY_UPDATE_IGNORED, value).apply() }
 
     companion object {
         const val KEY_THEME_MODE = "theme_mode"
@@ -77,6 +123,14 @@ class UserPreferences(context: Context) {
         const val KEY_READER_IMMERSIVE = "reader_immersive"
         const val KEY_UPDATE_AUTO = "update_auto"
         const val KEY_LAST_UPDATE_CHECK = "update_last_check"
+        const val KEY_UPDATE_LAST_TRY = "update_last_try"
+        const val KEY_UPDATE_LAST_SUCCESS = "update_last_success"
+        const val KEY_CACHE_TAG = "update_cache_tag"
+        const val KEY_CACHE_NAME = "update_cache_name"
+        const val KEY_CACHE_NOTES = "update_cache_notes"
+        const val KEY_CACHE_URL = "update_cache_url"
+        const val KEY_CACHE_PUBLISHED = "update_cache_published"
+        const val KEY_UPDATE_IGNORED = "update_ignored_version"
 
         /** 自动检查更新的最小间隔：24 小时。 */
         const val AUTO_UPDATE_INTERVAL_MS = 24L * 60 * 60 * 1000

@@ -51,13 +51,16 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -88,7 +91,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.mancang.shelf.data.ChapterWithInfo
 import com.mancang.shelf.data.ImageStore
@@ -97,11 +101,13 @@ import com.mancang.shelf.data.PageEntity
 import com.mancang.shelf.data.ReadState
 import com.mancang.shelf.data.StartPosition
 import com.mancang.shelf.util.ReaderItem
+import com.mancang.shelf.util.ReaderProgressPoint
 import com.mancang.shelf.util.buildReaderItems
 import com.mancang.shelf.util.initialReaderPosition
 import com.mancang.shelf.util.pageHeightRatio
-import com.mancang.shelf.util.readerHasReachedLastPage
-import com.mancang.shelf.util.readerProgressAt
+import com.mancang.shelf.util.readerProgressPoint
+import com.mancang.shelf.util.readerReachedContentEnd
+import com.mancang.shelf.util.readerTargetForPercent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -111,14 +117,19 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
+/** 图片加载状态（只关心最后一页是否成功解码，决定能否自动标记「已读」）。 */
+private enum class PageLoadState { LOADING, OK, FAILED }
+
 /**
- * 阅读页（2.0）· 沉浸式条漫阅读：
+ * 阅读页（2.1）· 沉浸式条漫阅读：
  *  - 背景色跟随「阅读设置」（纯黑 / 深灰 / 暖白），可选择进入时默认全屏；
- *  - 精确恢复位置：上次读到的图片 + 图片内部位置（pageOffsetRatio），换话从第一张开始；
- *  - 进入 / 切换章节记为「阅读中」，读到最后一页记为「已读」；
- *  - 图片按显示尺寸加载（Coil 指定屏宽 × 显示高度）；超长图按约 1.5 倍屏宽分区，
- *    用 BitmapRegionDecoder 只解码当前可见区域；
- *  - 点击显隐操作栏、双击 / 双指缩放、放大后平移；进度条、目录底部面板、话末卡片保留。
+ *  - 位置与已读分开：首次进入有内容的章节且内容加载成功后记「阅读中」；最后一张图的底边进入可读区（或正文不足一屏且成功显示）才记「已读」；
+ *  - 进度百分比按显示高度统一计算：已滚动正文距离 /（正文总高度 − 视窗高度），排除页间缝隙与话末卡片；短于一屏显示后即读完；
+ *  - 拖动滑块按相同比例反算目标图片、长图分区及区内偏移（readerTargetForPercent）；
+ *  - 保存 图片 ID + 页内比例 + chapterPercent；恢复仍按图片 ID 与页内比例，旧记录没有百分比不影响恢复；
+ *  - 上一话 / 下一话 / 话末按钮跳过空章节；空章节提示并返回目录，不会记为阅读中；
+ *  - 换话立即清空上一话的页面状态；异步进度写入按序号提交，较早发起的写入不覆盖最后一次位置；
+ *  - 图片解码失败在原位置显示提示与「重试」，保持版面高度。
  */
 @Composable
 fun ReaderScreen(
@@ -135,26 +146,34 @@ fun ReaderScreen(
 
     var chapterId by remember { mutableStateOf(initialChapterId) }
     val chapters by repo.observeChaptersWithInfo(comicId).collectAsStateWithLifecycle(initialValue = emptyList())
+    // 换话时 produceState 以 chapterId 为 key 重建，旧话的图片列表立即清空（不沿用上一话内容）
     val pagesState by produceState<List<PageEntity>?>(initialValue = null, chapterId) {
         repo.observePages(chapterId).collect { value = it }
     }
     var start by remember(chapterId) { mutableStateOf<StartPosition?>(null) }
     LaunchedEffect(chapterId) {
-        runCatching { repo.markChapterReading(comicId, chapterId) }
         start = runCatching { repo.resolveStartPosition(comicId, chapterId) }.getOrNull()
+    }
+    val pages = pagesState
+    val startPos = start
+    val chapterKnown = chapters.isEmpty() || chapters.any { it.chapter.id == chapterId }
+
+    // 首次加载到有内容的章节且归属本作品 → 记「阅读中」（已读的章节不会被改回阅读中；空章节不记）
+    LaunchedEffect(chapterId, pages, chapterKnown) {
+        if (pages != null && pages.isNotEmpty() && chapterKnown && chapters.isNotEmpty()) {
+            runCatching { repo.markChapterReading(comicId, chapterId) }
+        }
     }
 
     BackHandler { onBack() }
 
-    val pages = pagesState
-    val startPos = start
     when {
         startPos == null || pages == null -> {
             Box(Modifier.fillMaxSize().background(bgColor), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Color(0xFFE0E0E0))
             }
         }
-        pages.isEmpty() -> {
+        pages.isEmpty() || !chapterKnown -> {
             EmptyChapter(
                 chapterTitle = chapters.firstOrNull { it.chapter.id == chapterId }?.chapter?.title ?: "本话",
                 onBack = onBack,
@@ -214,25 +233,29 @@ private fun ReaderContent(
 
     var uiVisible by remember { mutableStateOf(initialUiVisible) }
     var showCatalog by remember { mutableStateOf(false) }
+    // -1 表示没有在拖动滑块；否则为 0..1 的预览比例
     var sliderValue by remember { mutableFloatStateOf(-1f) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
+    var lastPageState by remember { mutableStateOf(PageLoadState.LOADING) }
+    val viewportPx = boxSize.height.toFloat()
 
+    // 2.1：上一话 / 下一话按作者顺序查找最近的非空章节（跳过空章节）
     val chapterIdx = chapters.indexOfFirst { it.chapter.id == chapterId }
     val chapter = chapters.getOrNull(chapterIdx)?.chapter
-    val prevChapter = chapters.getOrNull(chapterIdx - 1)?.chapter
-    val nextChapter = chapters.getOrNull(chapterIdx + 1)?.chapter
+    val prevChapter = if (chapterIdx > 0) chapters.subList(0, chapterIdx).lastOrNull { it.pageCount > 0 }?.chapter else null
+    val nextChapter = if (chapterIdx >= 0 && chapterIdx < chapters.lastIndex) {
+        chapters.subList(chapterIdx + 1, chapters.size).firstOrNull { it.pageCount > 0 }?.chapter
+    } else null
 
     // 进入阅读页时系统栏是可见的，记下此时的状态栏/导航栏高度。
-    // 之后切换沉浸模式时（隐藏再显示系统栏）部分系统不会重新上报 inset，
-    // 操作栏使用这里记下的固定内边距，保证不会和状态栏/导航栏重叠。
     val statusBarInsets = WindowInsets.statusBars
     val navBarInsets = WindowInsets.navigationBars
     val barTopInset = remember { statusBarInsets.getTop(density) }
     val barBottomInset = remember { navBarInsets.getBottom(density) }
 
-    // 沉浸式：操作栏显示时显示系统栏，隐藏时进入全屏（从边缘滑动可临时呼出）
+    // 沉浸式：操作栏显示时显示系统栏，隐藏时进入全屏
     DisposableEffect(uiVisible) {
         val window = context.findActivity()?.window
         if (window != null) {
@@ -251,47 +274,62 @@ private fun ReaderContent(
         }
     }
 
-    // 阅读进度：滚动停下 250ms 后保存（图片 ID + 图片下标 + 图内位置比例）
-    LaunchedEffect(listState, items, pages) {
+    fun currentPoint(): ReaderProgressPoint? {
+        if (viewportPx <= 0f) return null
+        return readerProgressPoint(items, pages, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, screenWidthPx, viewportPx)
+    }
+
+    fun savePoint(pt: ReaderProgressPoint?) {
+        if (pt == null) return
+        val p = pages.getOrNull(pt.pageIndex) ?: return
+        repo.saveProgressAsync(comicId, chapterId, p.id, pt.pageIndex, pt.pageOffsetRatio, pt.percent)
+    }
+
+    // 阅读进度：滚动停下 250ms 后保存（图片 ID + 图片下标 + 图内比例 + 本话百分比）
+    LaunchedEffect(listState, items, pages, viewportPx) {
+        if (viewportPx <= 0f) return@LaunchedEffect
         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
             .distinctUntilChanged()
-            .collectLatest { (i, off) ->
+            .collectLatest {
                 delay(250)
-                val prog = readerProgressAt(items, pages, i, off, screenWidthPx) ?: return@collectLatest
-                pages.getOrNull(prog.first)?.let { p -> repo.saveProgressAsync(comicId, chapterId, p.id, prog.first, prog.second) }
+                savePoint(currentPoint())
             }
     }
-    // 离开阅读页 / 切换到别的话时立即再保存一次
-    DisposableEffect(listState, items, pages) {
+    // 离开阅读页 / 切换到别的话时立即再保存一次（使用当前最新的滚动位置）
+    val latestListState = listState
+    DisposableEffect(listState, items, pages, viewportPx) {
         onDispose {
-            val prog = readerProgressAt(
-                items, pages,
-                listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, screenWidthPx,
-            )
-            if (prog != null) {
-                pages.getOrNull(prog.first)?.let { p -> repo.saveProgressAsync(comicId, chapterId, p.id, prog.first, prog.second) }
+            if (viewportPx > 0f) {
+                val pt = readerProgressPoint(
+                    items, pages,
+                    latestListState.firstVisibleItemIndex, latestListState.firstVisibleItemScrollOffset, screenWidthPx, viewportPx,
+                )
+                savePoint(pt)
             }
         }
     }
-    // 读到最后一页（或滚到底且最后一页可见）→ 标记本话「已读」
-    LaunchedEffect(listState, items, pages) {
+
+    // 「已读」：最后一张图加载正常，且（可滚动距离内已滚到底 或 正文不足一屏已成功显示）
+    LaunchedEffect(listState, items, pages, viewportPx, lastPageState) {
+        if (viewportPx <= 0f) return@LaunchedEffect
         snapshotFlow {
-            val visible = listState.layoutInfo.visibleItemsInfo
-            Triple(
-                listState.firstVisibleItemIndex,
-                visible.lastOrNull()?.index ?: listState.firstVisibleItemIndex,
-                !listState.canScrollForward,
-            )
+            val pt = readerProgressPoint(items, pages, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, screenWidthPx, viewportPx)
+            val laidOut = listState.layoutInfo.totalItemsCount >= items.size
+            Triple(pt, laidOut, lastPageState)
         }
             .distinctUntilChanged()
-            .collect { (first, last, atEnd) ->
-                if (readerHasReachedLastPage(items, first, last, atEnd, pages.size)) {
-                    runCatching { repo.markChapterRead(comicId, chapterId) }
-                }
+            .collect { (pt, laidOut, last) ->
+                if (pt == null || last != PageLoadState.OK) return@collect
+                val reached = readerReachedContentEnd(pt) || (pt.scrollablePx <= 0f && laidOut)
+                if (reached) runCatching { repo.markChapterRead(comicId, chapterId) }
             }
     }
 
+    val livePoint = if (viewportPx <= 0f) null else readerProgressPoint(
+        items, pages, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, screenWidthPx, viewportPx,
+    )
     val currentIndex = items.getOrNull(listState.firstVisibleItemIndex.coerceIn(0, items.lastIndex))?.pageIndex ?: 0
+    val displayPercent = (if (sliderValue >= 0f) sliderValue else (livePoint?.percent ?: 0f)).coerceIn(0f, 1f)
 
     fun toggleDoubleTap(pos: Offset) {
         if (zoom > 1f) {
@@ -315,8 +353,6 @@ private fun ReaderContent(
             .background(bgColor)
             .onSizeChanged { boxSize = it }
             .pointerInput(chapterId) {
-                // 双指缩放 / 放大后平移：在 Initial 阶段先于 LazyColumn 处理。
-                // 只有出现双指、已放大且手指确实在移动时才消费事件，单指滑动正常交给列表滚动。
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     do {
@@ -333,7 +369,6 @@ private fun ReaderContent(
                                 if (newZoom <= 1.001f) newZoom = 1f
                                 val changed = zoomChange != 1f || panChange != Offset.Zero
                                 if (zoomChange != 1f) {
-                                    // 以双指中心为焦点缩放：屏幕坐标 = 内容坐标 × zoom + pan
                                     val c = if (centroid.x.isNaN()) Offset(w / 2f, h / 2f) else centroid
                                     var tx = c.x * (1f - zoomChange) + pan.x * zoomChange + panChange.x
                                     var ty = c.y * (1f - zoomChange) + pan.y * zoomChange + panChange.y
@@ -388,9 +423,9 @@ private fun ReaderContent(
                         screenWidthPx = screenWidthPx,
                         bgColor = bgColor,
                         imageStore = imageStore,
+                        isLastPage = item.pageIndex == pages.lastIndex,
+                        onLastPageState = { st -> lastPageState = st },
                     )
-                    // 页与页之间留一条 4dp 的缝，露出阅读背景色（纯黑背景下不可见）；
-                    // 同一张超长图的分区之间不留缝，保证长图连续。
                     if (item.tileIndex == item.tileCount - 1) {
                         Spacer(Modifier.fillMaxWidth().height(4.dp))
                     }
@@ -426,7 +461,7 @@ private fun ReaderContent(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "${(currentIndex + 1).coerceAtMost(pages.size)} / ${pages.size}",
+                        "第 ${(currentIndex + 1).coerceAtMost(pages.size)} / ${pages.size} 张 · ${(displayPercent * 100).roundToInt()}%",
                         color = Color.White.copy(alpha = 0.75f),
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -435,24 +470,25 @@ private fun ReaderContent(
             }
         }
 
-        // 底部进度条
+        // 底部进度条（0%..100%，与书架百分比、滑块反算共用同一规则）
         AnimatedVisibility(visible = uiVisible, modifier = Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
             Column(
                 Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.72f)).padding(bottom = with(density) { barBottomInset.toDp() }).padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
-                val sliderPos = if (sliderValue >= 0f) sliderValue else currentIndex.toFloat()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("进度", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall)
                     Slider(
-                        value = sliderPos.coerceIn(0f, pages.lastIndex.coerceAtLeast(1).toFloat()),
-                        onValueChange = { sliderValue = it },
+                        value = displayPercent,
+                        onValueChange = { sliderValue = it.coerceIn(0f, 1f) },
                         onValueChangeFinished = {
-                            val targetPage = sliderValue.roundToInt().coerceIn(0, pages.lastIndex)
+                            val pct = sliderValue.coerceIn(0f, 1f)
                             sliderValue = -1f
-                            val targetItem = items.indexOfFirst { it.pageIndex == targetPage }.coerceAtLeast(0)
-                            scope.launch { listState.scrollToItem(targetItem) }
+                            val target = if (viewportPx > 0f) readerTargetForPercent(items, pages, pct, screenWidthPx, viewportPx) else null
+                            if (target != null) {
+                                scope.launch { listState.scrollToItem(target.first, target.second) }
+                            }
                         },
-                        valueRange = 0f..pages.lastIndex.coerceAtLeast(1).toFloat(),
+                        valueRange = 0f..1f,
                         colors = SliderDefaults.colors(
                             thumbColor = Color.White,
                             activeTrackColor = MaterialTheme.colorScheme.primary,
@@ -461,7 +497,7 @@ private fun ReaderContent(
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                     )
                     Text(
-                        "${sliderPos.roundToInt().coerceIn(0, pages.lastIndex) + 1}/${pages.size}",
+                        "${(displayPercent * 100).roundToInt()}% · ${displayPercentText(displayPercent, currentIndex, pages.size)}",
                         color = Color.White,
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -524,7 +560,7 @@ private fun ReaderContent(
                             catalogHint = null
                             showCatalog = false
                             if (active) {
-                                scope.launch { listState.scrollToItem(0) }
+                                scope.launch { listState.scrollToItem(0, 0) }
                             } else {
                                 onSwitchChapter(c.chapter.id)
                             }
@@ -536,10 +572,13 @@ private fun ReaderContent(
     }
 }
 
-/**
- * 阅读页的一项：普通页用 Coil 按「屏宽 × 显示高度」请求解码；
- * 超长图的分区用 BitmapRegionDecoder 只解码该段区域（按屏宽计算 inSampleSize）。
- */
+private fun displayPercentText(percent: Float, pageIndex: Int, pageCount: Int): String {
+    val p = (percent * 100).roundToInt().coerceIn(0, 100)
+    val page = (pageIndex + 1).coerceIn(1, pageCount.coerceAtLeast(1))
+    return "第 $page / $pageCount 张"
+}
+
+/** 阅读页的一项：普通页按「屏宽 × 显示高度」解码；超长图的分区用 BitmapRegionDecoder 只解码该段。解码失败原位提示并可重试。 */
 @Composable
 private fun ReaderItemView(
     page: PageEntity,
@@ -547,6 +586,8 @@ private fun ReaderItemView(
     screenWidthPx: Int,
     bgColor: Color,
     imageStore: ImageStore,
+    isLastPage: Boolean,
+    onLastPageState: (PageLoadState) -> Unit,
 ) {
     val file = imageStore.pageFile(page.fileName)
     val pageRatio = pageHeightRatio(page)
@@ -558,42 +599,143 @@ private fun ReaderItemView(
                 topFraction = item.topFraction,
                 bottomFraction = (item.topFraction + item.heightFraction).coerceAtMost(1f),
                 displayWidthPx = screenWidthPx,
+                reportState = isLastPage && item.tileIndex == item.tileCount - 1,
+                onState = onLastPageState,
             )
         } else {
-            val displayH = (screenWidthPx * pageRatio).roundToInt().coerceIn(1, 16384)
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(file)
-                    .size(screenWidthPx, displayH)
-                    .crossfade(false)
-                    .build(),
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(),
+            NormalPageImage(
+                file = file,
+                screenWidthPx = screenWidthPx,
+                displayHeightPx = (screenWidthPx * pageRatio).roundToInt().coerceIn(1, 16384),
+                reportState = isLastPage,
+                onState = onLastPageState,
             )
         }
     }
 }
 
-/** 超长图分区解码：只解当前分区，离开屏幕后位图引用释放、交给 GC 回收。 */
+/** 普通页：Coil 按显示尺寸解码；失败时保持原高度，居中显示提示与重试按钮。 */
 @Composable
-private fun LongTileImage(file: File, topFraction: Float, bottomFraction: Float, displayWidthPx: Int) {
-    val bitmap by produceState<Bitmap?>(
-        initialValue = null,
-        file.absolutePath, topFraction, bottomFraction, displayWidthPx,
-    ) {
-        value = withContext(Dispatchers.IO) {
-            decodeRegion(file, topFraction, bottomFraction, displayWidthPx)
+private fun NormalPageImage(
+    file: File,
+    screenWidthPx: Int,
+    displayHeightPx: Int,
+    reportState: Boolean,
+    onState: (PageLoadState) -> Unit,
+) {
+    val context = LocalContext.current
+    var retry by remember { mutableIntStateOf(0) }
+    key(retry) {
+        val request = remember(file.absolutePath, retry) {
+            ImageRequest.Builder(context)
+                .data(file)
+                .size(screenWidthPx, displayHeightPx)
+                .crossfade(false)
+                .build()
+        }
+        val painter = rememberAsyncImagePainter(request)
+        val st = painter.state
+        if (st is AsyncImagePainter.State.Error) {
+            ReaderImageError(compact = displayHeightPx < 420, onRetry = {
+                if (reportState) onState(PageLoadState.LOADING)
+                retry++
+            })
+        } else {
+            Image(
+                painter = painter,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (reportState) {
+            LaunchedEffect(st) {
+                when (st) {
+                    is AsyncImagePainter.State.Success -> onState(PageLoadState.OK)
+                    is AsyncImagePainter.State.Error -> onState(PageLoadState.FAILED)
+                    else -> Unit
+                }
+            }
         }
     }
-    val bmp = bitmap
-    if (bmp != null) {
-        Image(
-            bitmap = bmp.asImageBitmap(),
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize(),
-        )
+}
+
+private sealed interface TileDecode {
+    data object Loading : TileDecode
+    data class Ok(val bitmap: Bitmap) : TileDecode
+    data object Failed : TileDecode
+}
+
+/** 超长图分区解码：只解当前分区，离开屏幕后位图引用释放、交给 GC 回收；失败可重试。 */
+@Composable
+private fun LongTileImage(
+    file: File,
+    topFraction: Float,
+    bottomFraction: Float,
+    displayWidthPx: Int,
+    reportState: Boolean,
+    onState: (PageLoadState) -> Unit,
+) {
+    var retry by remember { mutableIntStateOf(0) }
+    key(retry) {
+        val result by produceState<TileDecode>(
+            initialValue = TileDecode.Loading,
+            file.absolutePath, topFraction, bottomFraction, displayWidthPx,
+        ) {
+            value = withContext(Dispatchers.IO) {
+                val b = decodeRegion(file, topFraction, bottomFraction, displayWidthPx)
+                if (b != null) TileDecode.Ok(b) else TileDecode.Failed
+            }
+        }
+        when (val r = result) {
+            TileDecode.Loading -> Unit
+            is TileDecode.Ok -> Image(
+                bitmap = r.bitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+            TileDecode.Failed -> ReaderImageError(compact = false, onRetry = {
+                if (reportState) onState(PageLoadState.LOADING)
+                retry++
+            })
+        }
+        if (reportState) {
+            LaunchedEffect(result) {
+                when (result) {
+                    is TileDecode.Ok -> onState(PageLoadState.OK)
+                    TileDecode.Failed -> onState(PageLoadState.FAILED)
+                    else -> Unit
+                }
+            }
+        }
+    }
+}
+
+/** 图片解码失败占位：占满原有高度（由外层 aspectRatio 决定），居中显示提示与重试。 */
+@Composable
+private fun ReaderImageError(compact: Boolean, onRetry: () -> Unit) {
+    Box(
+        Modifier.fillMaxSize().background(Color(0xFF2A2A2A)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (compact) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("图片加载失败", color = Color(0xFFE57373), style = MaterialTheme.typography.labelSmall)
+                TextButton(onClick = onRetry) { Text("重试", color = Color.White, style = MaterialTheme.typography.labelSmall) }
+            }
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("图片加载失败", color = Color(0xFFE57373), style = MaterialTheme.typography.bodyMedium)
+                Text("文件可能缺失或已损坏", color = Color.White.copy(alpha = 0.55f), style = MaterialTheme.typography.labelSmall)
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onRetry,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                ) { Text("重试") }
+            }
+        }
     }
 }
 
@@ -688,12 +830,12 @@ private fun EmptyChapter(chapterTitle: String, onBack: () -> Unit) {
         Text("「$chapterTitle」还没有图片", color = Color.White, style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Text(
-            "返回章节列表，进入图片管理即可添加图片",
+            "该话暂无内容，已保留原来的阅读状态；返回章节目录查看其他章节",
             color = Color.White.copy(alpha = 0.65f),
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(20.dp))
-        Button(onClick = onBack) { Text("返回") }
+        Button(onClick = onBack) { Text("返回目录") }
     }
 }

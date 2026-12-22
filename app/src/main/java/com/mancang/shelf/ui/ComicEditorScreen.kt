@@ -484,7 +484,7 @@ private fun DraftDetailPreview(
                 }
             } else {
                 itemsIndexed(chapters, key = { _, c -> c.chapter.id }) { index, c ->
-                    val thumb = chapterThumbFile(c.thumbPageFile, imageStore)
+                    val thumb = chapterCoverFor(c, imageStore).file
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,

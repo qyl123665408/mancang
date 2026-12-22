@@ -16,32 +16,39 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mancang.shelf.data.AppMode
 import com.mancang.shelf.data.ImageStore
+import com.mancang.shelf.data.ImportJob
 import com.mancang.shelf.data.LibraryRepository
+import com.mancang.shelf.data.UpdateManager
 import com.mancang.shelf.data.UserPreferences
 
 /**
  * 主界面：底部三栏导航「全部漫画 / 我的书架 / 我的」。
- * 在「我的」切到作者模式后，全部漫画与详情页会自动出现作者入口（新建、拖动排序、编辑等）。
- * 当前栏（tab）与书架排序方式由外层 ManCangRoot 提升保存：进入详情 / 阅读 / 设置再返回时仍停留在原来的栏。
+ * 在「我的」切到作者模式后，全部漫画与详情页会自动出现作者入口（新建 / 导入、拖动排序、编辑等）。
+ * 当前栏（tab）与书架排序方式由外层 ManCangRoot 提升保存；三栏各自的搜索词、排序与滚动位置保存在 [MainUiState]，
+ * 进入详情 / 阅读 / 设置再返回时仍停留在原来的位置；已删除的项目回落到最近的有效项。
  */
 @Composable
 fun MainScreen(
     repo: LibraryRepository,
     imageStore: ImageStore,
     prefs: UserPreferences,
+    updateManager: UpdateManager,
     tab: Int,
     onTabChange: (Int) -> Unit,
     shelfSort: Int,
     onShelfSortChange: (Int) -> Unit,
+    uiState: MainUiState,
+    pendingJob: ImportJob?,
     onOpenComic: (Long) -> Unit,
     onCreateComic: () -> Unit,
+    onImportFolder: () -> Unit,
+    onImportZip: () -> Unit,
+    onResumeImport: () -> Unit,
+    onDiscardImport: () -> Unit,
     onOpenReader: (comicId: Long, chapterId: Long) -> Unit,
     onOpenReadingSettings: () -> Unit,
     onOpenDataManage: () -> Unit,
@@ -84,14 +91,21 @@ fun MainScreen(
                     repo = repo,
                     imageStore = imageStore,
                     isAuthor = isAuthor,
+                    uiState = uiState.allComics,
+                    pendingJob = pendingJob,
                     onOpenComic = onOpenComic,
                     onCreateComic = onCreateComic,
+                    onImportFolder = onImportFolder,
+                    onImportZip = onImportZip,
+                    onResumeImport = onResumeImport,
+                    onDiscardImport = onDiscardImport,
                 )
                 1 -> MyShelfScreen(
                     repo = repo,
                     imageStore = imageStore,
                     sortMode = shelfSort,
                     onSortModeChange = onShelfSortChange,
+                    listStateHolder = uiState.shelf,
                     onOpenComic = onOpenComic,
                     onOpenReader = onOpenReader,
                     onBrowseAll = { onTabChange(0) },
@@ -101,6 +115,8 @@ fun MainScreen(
                     imageStore = imageStore,
                     prefs = prefs,
                     isAuthor = isAuthor,
+                    updateManager = updateManager,
+                    listStateHolder = uiState.profile,
                     onOpenReadingSettings = onOpenReadingSettings,
                     onOpenDataManage = onOpenDataManage,
                     onOpenAbout = onOpenAbout,

@@ -81,6 +81,7 @@ fun MyShelfScreen(
     imageStore: ImageStore,
     sortMode: Int,
     onSortModeChange: (Int) -> Unit,
+    listStateHolder: SimpleListState,
     onOpenComic: (Long) -> Unit,
     onOpenReader: (comicId: Long, chapterId: Long) -> Unit,
     onBrowseAll: () -> Unit,
@@ -92,6 +93,17 @@ fun MyShelfScreen(
     var manageMode by remember { mutableStateOf(false) }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var removeTarget by remember { mutableStateOf<ShelfCard?>(null) }
+    // 2.1：离开「我的书架」再回来时保留滚动位置（排序方式由外层保存）；删除项目后位置失效时列表自动回落
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = listStateHolder.firstIndex,
+        initialFirstVisibleItemScrollOffset = listStateHolder.firstOffset,
+    )
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            listStateHolder.firstIndex = gridState.firstVisibleItemIndex
+            listStateHolder.firstOffset = gridState.firstVisibleItemScrollOffset
+        }
+    }
 
     val sorted = remember(cards, sortMode) {
         when (sortMode) {
@@ -144,7 +156,7 @@ fun MyShelfScreen(
             )
         } else {
             LazyVerticalGrid(
-                state = rememberLazyGridState(),
+                state = gridState,
                 columns = GridCells.Fixed(3),
                 modifier = Modifier.padding(padding).fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),

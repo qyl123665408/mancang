@@ -57,6 +57,19 @@ object ReadState {
     const val READ = 2
 }
 
+/**
+ * 章节封面规则常量（2.1 新增，chapters.chapterCoverMode）：
+ *  - [AUTO_SECOND_LAST] 自动使用该话倒数第二张有效图片（只有 1 张用这一张；默认，延续 v2.0.1 规则）
+ *  - [AUTO_FIRST] 自动使用第一张有效图片
+ *  - [CUSTOM] 使用作者选定的独立封面（chapters.chapterCoverFileName 指向 covers/chapter_xxx.jpg）
+ * 排序、替换、删除和恢复后都按当前有效图片顺序重新计算；自选封面缺失 / 解码失败时回退到 [AUTO_SECOND_LAST]。
+ */
+object ChapterCoverMode {
+    const val AUTO_SECOND_LAST = 0
+    const val AUTO_FIRST = 1
+    const val CUSTOM = 2
+}
+
 @Entity(
     tableName = "chapter_read_state",
     foreignKeys = [
@@ -97,6 +110,11 @@ data class ChapterEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
     val deletedAt: Long? = null,
+    /** 2.1 新增：章节封面规则，默认 [ChapterCoverMode.AUTO_SECOND_LAST]（迁移时旧章节全部取 0） */
+    @ColumnInfo(defaultValue = "0")
+    val chapterCoverMode: Int = ChapterCoverMode.AUTO_SECOND_LAST,
+    /** 2.1 新增：自选章节封面文件名（covers 目录下的 chapter_xxx.jpg）；仅自选模式使用，可空 */
+    val chapterCoverFileName: String? = null,
 )
 
 @Entity(
@@ -136,6 +154,11 @@ data class ProgressEntity(
     /** 2.0 新增：该图片内部的阅读位置（0..1，按图片显示高度计）；恢复时精确定位到此处 */
     @ColumnInfo(defaultValue = "0")
     val pageOffsetRatio: Float = 0f,
+    /**
+     * 2.1 新增：退出时本话的阅读百分比（0..1，按正文显示高度累计、可滚动距离归一；仅用于书架 / 继续阅读 / 阅读记录展示）。
+     * 为空表示旧记录或尚未计算（界面回退显示「第 N / M 张」）。页内定位仍以 pageId + pageIndexHint + pageOffsetRatio 为准。
+     */
+    val chapterPercent: Float? = null,
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
@@ -186,15 +209,18 @@ data class ChapterWithCount(
 )
 
 /**
- * 章节列表项：附带该话图片张数、章节缩略图来源文件与阅读状态。一条 SQL 取齐，避免逐话查询。
+ * 章节列表项：附带该话图片张数、两种自动规则所需的图片文件名与阅读状态。一条 SQL 取齐，避免逐话查询。
  *
- * [thumbPageFile] 是该话**倒数第二张**有效图片的文件名（只有 1 张时是这唯一一张，空章节为 null），
- * 章节列表用它生成缩略图并裁剪成一个小片段展示。
+ * [thumbPageFile] 是该话**倒数第二张**有效图片的文件名（只有 1 张时是这唯一一张，空章节为 null）；
+ * [firstPageFile] 是该话**第一张**有效图片的文件名（空章节为 null）。
+ * 章节封面规则（2.1）见 [ChapterCoverMode]：默认用 [thumbPageFile]，自动首张用 [firstPageFile]，
+ * 自选用 chapter.chapterCoverFileName。
  */
 data class ChapterWithInfo(
     @Embedded val chapter: ChapterEntity,
     val pageCount: Int,
     val thumbPageFile: String?,
+    val firstPageFile: String?,
     val readState: Int,
 )
 

@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.provider.OpenableColumns
 import java.io.File
+import java.io.InputStream
+import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -25,10 +27,15 @@ class ImageStore(private val context: Context) {
     val thumbDir = File(context.filesDir, "thumbs")
     val coverDir = File(context.filesDir, "covers")
     val restoreTmpDir = File(context.filesDir, "restore_tmp")
+    /** 2.1：批量导入任务目录（每个任务一个独立子目录：清单 job.json、暂存图片 staged/、压缩包副本）。 */
+    val importJobsDir = File(context.filesDir, "import_jobs")
 
     init {
-        listOf(libraryDir, thumbDir, coverDir).forEach { if (!it.exists()) it.mkdirs() }
+        listOf(libraryDir, thumbDir, coverDir, importJobsDir).forEach { if (!it.exists()) it.mkdirs() }
     }
+
+    /** 裁剪参数：3:4 预览框内的缩放倍数（1..5）与相对预览框宽高的平移比例（-0.5..0.5）。 */
+    data class CropSpec(val zoom: Float = 1f, val panX: Float = 0f, val panY: Float = 0f)
 
     fun pageFile(fileName: String): File = File(libraryDir, fileName)
 
@@ -227,6 +234,125 @@ class ImageStore(private val context: Context) {
     /** 生成一个 covers 目录下不会重名的封面文件名（恢复备份、作者编辑保存时使用）。 */
     fun newCoverName(prefix: String = "cover_"): String = newName(prefix, "jpg")
 
+    /**
+     * 2.1：从输入流导入一张原图（备份恢复 / 批量导入提交时使用）：
+     * 写入 library → 仅解码头校验 → 生成缩略图；任一步失败删除已写入的文件并返回 null。
+     */
+    fun importFromStream(input: InputStream, ext: String, originalName: String = ""): ImportedPage? {
+        val safeExt = ext.lowercase().let { if (it == "jpeg") "jpg" else it }.takeIf { it in setOf("jpg", "png", "webp") } ?: "jpg"
+        val name = newName("", safeExt)
+        val file = File(libraryDir, name)
+        return try {
+            input.use { i -> file.outputStream().use { o -> i.copyTo(o) } }
+            val bounds = readBounds(file) ?: run { file.delete(); return null }
+            if (file.length() <= 0L || !generateThumb(file, thumbFile(name))) {
+                file.delete()
+                return null
+            }
+            ImportedPage(name, originalName.ifBlank { name }, bounds.first, bounds.second)
+        } catch (_: Throwable) {
+            file.delete()
+            null
+        }
+    }
+
+    /** 2.1：把输入流作为封面 JPEG 存入 covers/（恢复备份时沿用备份里的封面字节，不重新压缩）；无法解码则返回 null。 */
+    fun importCoverFromStream(input: InputStream, prefix: String): String? {
+        val name = newName(prefix, "jpg")
+        val dst = File(coverDir, name)
+        return try {
+            input.use { i -> dst.outputStream().use { o -> i.copyTo(o) } }
+            val bmp = BitmapFactory.decodeFile(dst.absolutePath)
+            if (bmp == null) {
+                dst.delete()
+                null
+            } else {
+                bmp.recycle()
+                name
+            }
+        } catch (_: Throwable) {
+            dst.delete()
+            null
+        }
+    }
+
+    /** 2.1：重新生成某张原图的缩略图（缩略图缺失或损坏时由图片加载层调用）；成功返回 true。 */
+    fun rebuildThumb(fileName: String): Boolean = generateThumb(pageFile(fileName), thumbFile(fileName))
+
+    /** 2.1：SHA-256 十六进制摘要（备份重复判断、导入查重用）。 */
+    fun sha256Hex(file: File): String? = try {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { i ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = i.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    } catch (_: Throwable) {
+        null
+    }
+
+    /**
+     * 2.1 章节封面裁剪：把源图按 3:4 预览框（宽 outW × 高 outH，默认 480×640）裁剪成独立 JPEG 存入 covers/（chapter_ 前缀）。
+     * 预览框内显示规则：ContentScale.Crop 居中铺满 × zoom，再按 (panX × outW, panY × outH) 平移。
+     * 返回新文件名；源图无法解码或写入失败返回 null。
+     */
+    fun saveChapterCoverFromFile(src: File, crop: CropSpec = CropSpec(), outW: Int = 480, outH: Int = 640): String? {
+        if (!src.exists()) return null
+        return writeCropped({ decodeSampledFile(src, 1600) }, crop, outW, outH)
+    }
+
+    fun saveChapterCoverFromUri(uri: Uri, crop: CropSpec = CropSpec(), outW: Int = 480, outH: Int = 640): String? =
+        writeCropped({ decodeSampledUri(uri, 1600) }, crop, outW, outH)
+
+    private fun decodeSampledFile(file: File, maxDim: Int): Bitmap? {
+        val bounds = readBounds(file) ?: return null
+        val sample = calcSampleSize(bounds.first, bounds.second, maxDim)
+        return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+
+    private fun decodeSampledUri(uri: Uri, maxDim: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val sample = calcSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
+        return context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        }
+    }
+
+    private fun writeCropped(loader: () -> Bitmap?, crop: CropSpec, outW: Int, outH: Int): String? {
+        val dst = File(coverDir, newName("chapter_", "jpg"))
+        var src: Bitmap? = null
+        var out: Bitmap? = null
+        return try {
+            src = loader() ?: return null
+            val zoom = crop.zoom.coerceIn(1f, 5f)
+            val outBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            out = outBmp
+            val canvas = Canvas(outBmp)
+            canvas.drawColor(Color.WHITE)
+            val baseScale = maxOf(outW.toFloat() / src.width, outH.toFloat() / src.height)
+            val m = android.graphics.Matrix()
+            m.postTranslate(outW / 2f + crop.panX * outW, outH / 2f + crop.panY * outH)
+            m.postScale(baseScale * zoom, baseScale * zoom)
+            m.postTranslate(-src.width / 2f, -src.height / 2f)
+            canvas.drawBitmap(src, m, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+            dst.parentFile?.mkdirs()
+            dst.outputStream().use { o -> outBmp.compress(Bitmap.CompressFormat.JPEG, 88, o) }
+            dst.name
+        } catch (_: Throwable) {
+            dst.delete()
+            null
+        } finally {
+            runCatching { out?.recycle() }
+            runCatching { src?.recycle() }
+        }
+    }
+
     private fun writeCoverBitmap(bmp: Bitmap, dst: File): Boolean {
         val rgb = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
         return try {
@@ -253,8 +379,11 @@ class ImageStore(private val context: Context) {
         }
     }
 
-    fun deleteCover(name: String?) {
-        if (!name.isNullOrEmpty()) File(coverDir, name).delete()
+    fun deleteCover(name: String?): Boolean {
+        if (name.isNullOrEmpty()) return true
+        val f = File(coverDir, name)
+        if (!f.exists()) return true
+        return f.delete()
     }
 
     fun deletePageFiles(fileName: String) {
@@ -278,31 +407,36 @@ class ImageStore(private val context: Context) {
         usableBytes = context.filesDir.usableSpace,
     )
 
+    data class CleanupOutcome(val freedBytes: Long, val deletedFiles: Int, val failedFiles: Int)
+
     /**
-     * 清理数据库里已经没有记录的文件（异常中断可能留下孤立的导入文件），返回释放的字节数。
-     * referencedPages 包含回收站里尚未彻底删除的图片，所以回收站内容不受影响。
+     * 清理数据库里已经没有记录的文件（异常中断可能留下孤立的导入文件）。
+     * referencedPages 包含回收站里尚未彻底删除的图片，所以回收站内容不受影响；
+     * 只把实际删除成功的文件计入释放空间，删除失败的文件计入 failedFiles（可稍后重试）。
      */
-    fun cleanupOrphans(referencedPages: Set<String>, referencedCovers: Set<String>): Long {
+    fun cleanupOrphans(referencedPages: Set<String>, referencedCovers: Set<String>): CleanupOutcome {
         var freed = 0L
-        libraryDir.listFiles()?.forEach { f ->
-            if (f.isFile && f.name !in referencedPages) {
-                freed += f.length()
-                f.delete()
+        var deleted = 0
+        var failed = 0
+        fun tryDelete(f: File) {
+            val len = f.length()
+            if (f.delete()) {
+                freed += len
+                deleted++
+            } else if (f.exists()) {
+                failed++
             }
+        }
+        libraryDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name !in referencedPages) tryDelete(f)
         }
         val pageKeys = referencedPages.map { thumbKey(it) }.toSet()
         thumbDir.listFiles()?.forEach { f ->
-            if (f.isFile && f.nameWithoutExtension !in pageKeys) {
-                freed += f.length()
-                f.delete()
-            }
+            if (f.isFile && f.nameWithoutExtension !in pageKeys) tryDelete(f)
         }
         coverDir.listFiles()?.forEach { f ->
-            if (f.isFile && f.name !in referencedCovers) {
-                freed += f.length()
-                f.delete()
-            }
+            if (f.isFile && f.name !in referencedCovers) tryDelete(f)
         }
-        return freed
+        return CleanupOutcome(freed, deleted, failed)
     }
 }

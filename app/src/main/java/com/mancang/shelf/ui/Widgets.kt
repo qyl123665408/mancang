@@ -43,7 +43,8 @@ fun ContinueCard(ci: ContinueInfo, imageStore: ImageStore, modifier: Modifier = 
         ci.firstPageFile,
         imageStore,
     )
-    val percent = ProgressResolver.percent(ci.progress.pageIndexHint, ci.pageCount)
+    // 2.1：优先显示退出时保存的本话阅读百分比；旧记录没有百分比时回退「第 N / M 张」
+    val progressText = progressLabel(ci.progress.chapterPercent, ci.progress.pageIndexHint, ci.pageCount)
     Card(
         modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(onClick = onContinue),
         shape = RoundedCornerShape(20.dp),
@@ -64,7 +65,7 @@ fun ContinueCard(ci: ContinueInfo, imageStore: ImageStore, modifier: Modifier = 
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "${ci.chapterTitle} · ${percent}%",
+                    "${ci.chapterTitle} · $progressText",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

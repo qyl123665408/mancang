@@ -12,6 +12,7 @@ import com.mancang.shelf.data.LibraryRepository
 import com.mancang.shelf.data.PageDraftItem
 import com.mancang.shelf.util.NaturalOrder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -36,9 +37,15 @@ data class PageDraft(
  * 图片管理页（编辑某一话）的状态机：
  *  - 导入的新图片立刻复制到 library 目录，但在点「保存」之前不写入数据库；
  *  - 取消修改时删除本次新导入的文件，已有数据完全不受影响；
- *  - 保存时才把顺序、标题、封面、删除项一次性写进数据库。
+ *  - 保存时才把顺序、标题、书架封面、章节封面、删除项一次性写进数据库。
  *
- * 一致性要点（2.0 修复）：
+ * 2.1 保存保护：
+ *  - [saving] 为 true 期间冻结本次提交的快照，拒绝修改标题 / 导入 / 替换 / 删除 / 拖动排序 / 排序 / 反转 /
+ *    「设为书架封面」「设为章节封面」/ 放弃修改，界面同时禁用返回、替换、删除、拖动与预览；
+ *  - 保存请求在 NonCancellable 中执行：即使页面被系统销毁，已经开始的事务也会完整提交或完整回滚；
+ *  - 失败时 [saveError] 给出原因，草稿原样保留，可重试或放弃；成功后才回调 onDone 退出。
+ *
+ * 一致性要点（2.0 修复，2.1 沿用）：
  *  1. 替换过图片的已有图片如果又被删除，保存时它只是软删除进回收站，数据库记录仍指向它的原始文件，
  *     因此该原始文件不会被当作「被替换掉的旧文件」删除，回收站里的原图可以正常恢复；
  *     本次为它生成的新文件无人引用，保存成功后清理。
@@ -56,8 +63,17 @@ class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
     var busy by mutableStateOf(false); private set
     var saved by mutableStateOf(false); private set
 
-    /** 本次编辑中「设为封面」选中的图片文件名；保存生效。 */
+    /** 2.1：正在保存（提交快照中）。期间所有修改入口都被拒绝。 */
+    var saving by mutableStateOf(false); private set
+
+    /** 2.1：上一次保存失败的原因；非空时界面显示失败横幅（重试 / 放弃）。 */
+    var saveError by mutableStateOf<String?>(null); private set
+
+    /** 本次编辑中「设为书架封面」选中的图片文件名；保存生效。 */
     var coverSourceFile by mutableStateOf<String?>(null); private set
+
+    /** 2.1：本次编辑中「设为章节封面」选中的图片文件名；保存时生成 480×640 独立封面并生效。 */
+    var chapterCoverSourceFile by mutableStateOf<String?>(null); private set
 
     val drafts = mutableStateListOf<PageDraft>()
 
@@ -67,7 +83,7 @@ class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
     private var originalTitle = ""
     private var initialSnapshot: List<Triple<Long, String, String>> = emptyList()
     private var initialIds: List<Long> = emptyList()
-    /** 本次编辑新导入 / 替换产生的所有文件（放弃时全部删除；保存时清理未被引用的）。 */
+    /** 本次编辑新导入 / 替换产生的所有文件（放弃时全部删除；保存时由仓库清理未被引用的）。 */
     private val newFiles = ArrayList<String>()
     private var nextNegUid = -1L
 
@@ -78,7 +94,11 @@ class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
         message = null
     }
 
+    /** 是否允许修改草稿：保存中或正在导入 / 替换时一律拒绝。 */
+    val canEdit: Boolean get() = loaded && !saving && !busy
+
     fun updateTitle(value: String) {
+        if (saving) return
         title = value
     }
 
@@ -86,6 +106,7 @@ class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
         get() = loaded && (
             title != originalTitle ||
                 coverSourceFile != null ||
+                chapterCoverSourceFile != null ||
                 drafts.map { Triple(it.id, it.fileName, it.originalName) } != initialSnapshot
             )
 
@@ -134,9 +155,12 @@ class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
         title = ""
         originalTitle = ""
         coverSourceFile = null
+        chapterCoverSourceFile = null
         loaded = false
         missing = false
         busy = false
+        saving = false
+        saveError = null
         saved = false
         message = null
         initialSnapshot = emptyList()
@@ -154,10 +178,10 @@ class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
 
     /**
      * 导入图片：insertAfterUid 为 null 时追加到末尾，否则插入到指定图片之后；insertAtHead 时插到最前。
-     * 导入在 IO 线程完成，失败的图片不会留下任何文件，并汇总提示原因。
+     * 导入在 IO 线程完成，失败的图片不会留下任何文件，并汇总提示原因。保存中拒绝导入。
      */
     fun importImages(uris: List<Uri>, insertAfterUid: Long? = null, insertAtHead: Boolean = false) {
-        if (uris.isEmpty() || busy) return
+        if (uris.isEmpty() || busy || saving) return
         busy = true
         val mySession = session
         viewModelScope.launch {
@@ -202,10 +226,10 @@ class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
         }
     }
 
-    /** 替换某一张图片：保留原位置，只更换图片内容。 */
+    /** 替换某一张图片：保留原位置，只更换图片内容。保存中拒绝。 */
     fun replaceImage(uid: Long, uri: Uri) {
         val idx = drafts.indexOfFirst { it.uid == uid }
-        if (idx < 0 || busy) return
+        if (idx < 0 || busy || saving) return
         busy = true
         val mySession = session
         viewModelScope.launch {
@@ -215,6 +239,11 @@ class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
                 return@launch
             }
             busy = false
+            if (saving) {
+                // 替换期间开始了保存：结果作废，清理新文件
+                if (result is ImageStore.ImportResult.Ok) store.deletePageFiles(result.page.fileName)
+                return@launch
+            }
             when (result) {
                 is ImageStore.ImportResult.Ok -> {
                     val at = drafts.indexOfFirst { it.uid == uid }
@@ -237,6 +266,7 @@ class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
                     // 保存时如果这张图还在草稿里才会淘汰它；如果被删除，它要留给回收站恢复。
                     newFiles.add(result.page.fileName)
                     if (coverSourceFile == old.fileName) coverSourceFile = result.page.fileName
+                    if (chapterCoverSourceFile == old.fileName) chapterCoverSourceFile = result.page.fileName
                     drafts[at] = old.copy(
                         fileName = result.page.fileName,
                         originalName = result.page.originalName,
@@ -250,8 +280,9 @@ class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
         }
     }
 
-    /** 从草稿里移除若干图片。已有图片会在保存时进入回收站；新导入的图片立即删除文件。 */
+    /** 从草稿里移除若干图片。已有图片会在保存时进入回收站；新导入的图片立即删除文件。保存中拒绝。 */
     fun removeDrafts(uids: Collection<Long>) {
+        if (saving) return
         val set = uids.toSet()
         val toRemove = drafts.filter { it.uid in set }
         toRemove.forEach { d ->
@@ -260,18 +291,20 @@ class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
                 newFiles.remove(d.fileName)
             }
             if (coverSourceFile == d.fileName) coverSourceFile = null
+            if (chapterCoverSourceFile == d.fileName) chapterCoverSourceFile = null
         }
         drafts.removeAll { it.uid in set }
     }
 
     fun move(from: Int, to: Int) {
+        if (saving) return
         if (from == to || from !in drafts.indices || to !in drafts.indices) return
         drafts.add(to, drafts.removeAt(from))
     }
 
     /** 按原始文件名自然排序（保证 2 排在 10 前面）。 */
     fun sortByFileName() {
-        if (drafts.isEmpty()) return
+        if (saving || drafts.isEmpty()) return
         val sorted = drafts.sortedWith(compareBy(NaturalOrder) { it.originalName.ifBlank { it.fileName } })
         drafts.clear()
         drafts.addAll(sorted)
@@ -279,63 +312,104 @@ class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
     }
 
     fun reverse() {
-        if (drafts.size < 2) return
+        if (saving || drafts.size < 2) return
         drafts.reverse()
         message = "已反转图片顺序"
     }
 
+    /** 把某张图片设为「书架封面」（需要作者保存本话后生效；只改作品的书架封面，不影响详情大图与章节封面）。 */
     fun setCover(uid: Long) {
+        if (saving) return
         val d = drafts.firstOrNull { it.uid == uid } ?: return
         coverSourceFile = d.fileName
-        message = "保存后会把这张图设为漫画封面"
+        message = "保存后会把这张图设为书架封面"
+    }
+
+    /** 2.1：把某张图片设为「章节封面」（裁剪为 3:4，保存后该话封面规则变为自选）。 */
+    fun setChapterCover(uid: Long) {
+        if (saving) return
+        val d = drafts.firstOrNull { it.uid == uid } ?: return
+        chapterCoverSourceFile = d.fileName
+        message = "保存后会把这张图设为章节封面"
+    }
+
+    fun clearSaveError() {
+        if (!saving) saveError = null
     }
 
     /**
-     * 保存：写入数据库，删除被替换掉的旧文件，然后回调 onDone（界面返回）。
-     *  - obsolete：仍留在草稿里、且内容被替换过的已有图片的「数据库原始文件」；
-     *  - 被删除的已有图片即使之前被替换过，其原始文件也不在 obsolete 中（保留给回收站恢复），
-     *    这次为它生成的新文件属于无引用文件，保存成功后删除。
+     * 保存（2.1 保护版）：
+     *  - 进入保存瞬间冻结全部输入（标题、草稿顺序、删除项、书架封面来源、章节封面来源、待清理文件），
+     *    并置 [saving] = true，此后所有修改操作被拒绝；
+     *  - 仓库在事务里更新标题/页序/图片记录/删除标记/封面引用，提交成功后才清理旧文件；
+     *  - 成功：清理本地新文件记录 → 回调 onDone（只调用一次）；
+     *  - 失败：保留草稿与 [saveError]，可重试或放弃；不会重复插入或丢图。
      */
     fun save(onDone: () -> Unit) {
-        if (busy) return
-        busy = true
+        if (busy || saving || saved) return
+        if (chapterId == 0L || !loaded) return
+        // ---- 冻结快照 ----
         val idNow = chapterId
+        val comicIdNow = comicId
+        val titleNow = title
+        val items = drafts.map { PageDraftItem(it.id, it.fileName, it.originalName, it.width, it.height) }
+        val remainingIds = drafts.map { it.id }.filter { it != 0L }.toSet()
+        val removedIds = initialIds.filter { it !in remainingIds }
+        val referencedNow = drafts.map { it.fileName }.toSet()
+        val cover = coverSourceFile?.takeIf { it in referencedNow }
+        val chapterCover = chapterCoverSourceFile?.takeIf { it in referencedNow }
+        val obsolete = drafts.mapNotNull { d ->
+            val orig = d.originalDbFile
+            if (d.id != 0L && orig != null && d.fileName != orig) orig else null
+        }
+        val unusedNewFiles = newFiles.filter { it !in referencedNow }
         val mySession = session
+
+        saving = true
+        saveError = null
         viewModelScope.launch {
-            val items = drafts.map { PageDraftItem(it.id, it.fileName, it.originalName, it.width, it.height) }
-            val remainingIds = drafts.map { it.id }.filter { it != 0L }.toSet()
-            val removedIds = initialIds.filter { it !in remainingIds }
-            val cover = coverSourceFile?.takeIf { f -> drafts.any { it.fileName == f } }
-            val obsolete = drafts.mapNotNull { d ->
-                val orig = d.originalDbFile
-                if (d.id != 0L && orig != null && d.fileName != orig) orig else null
-            }
-            val referencedNow = drafts.map { it.fileName }.toSet()
-            val unusedNewFiles = newFiles.filter { it !in referencedNow }
-            val ok = runCatching {
-                withContext(Dispatchers.IO) {
-                    repo.saveChapterEdit(idNow, title, items, removedIds, cover, obsolete)
+            // NonCancellable：页面被系统销毁时也把已经开始的事务做完（完整提交或完整回滚）
+            val result = withContext(NonCancellable + Dispatchers.IO) {
+                runCatching {
+                    repo.saveChapterEdit(
+                        chapterId = idNow,
+                        title = titleNow,
+                        drafts = items,
+                        removedIds = removedIds,
+                        coverSourceFile = cover,
+                        obsoleteFiles = obsolete,
+                        unusedNewFiles = unusedNewFiles,
+                        chapterCoverSourceFile = chapterCover,
+                        expectedComicId = comicIdNow,
+                    )
                 }
-            }.isSuccess
-            if (mySession != session) return@launch
-            if (!ok) {
-                busy = false
-                message = "保存失败，请重试"
-                return@launch
             }
-            withContext(Dispatchers.IO) { unusedNewFiles.forEach { store.deletePageFiles(it) } }
-            newFiles.clear()
-            originalTitle = title.trim()
-            coverSourceFile = null
-            busy = false
-            saved = true
-            onDone()
+            if (mySession != session) return@launch
+            result.fold(
+                onSuccess = {
+                    newFiles.clear()
+                    originalTitle = titleNow.trim()
+                    title = titleNow.trim()
+                    coverSourceFile = null
+                    chapterCoverSourceFile = null
+                    initialSnapshot = drafts.map { Triple(it.id, it.fileName, it.originalName) }
+                    saving = false
+                    saved = true
+                    onDone()
+                },
+                onFailure = { e ->
+                    saving = false
+                    saveError = e.message?.takeIf { it.isNotBlank() } ?: "保存失败，请重试"
+                },
+            )
         }
     }
 
-    /** 放弃修改：删除本次新导入的所有文件并清空状态（同时让仍在进行的异步任务失效）。 */
-    fun discard() {
+    /** 放弃修改：删除本次新导入的所有文件并清空状态（同时让仍在进行的异步任务失效）。保存中拒绝。 */
+    fun discard(): Boolean {
+        if (saving) return false
         discardNewFiles()
         resetState()
+        return true
     }
 }

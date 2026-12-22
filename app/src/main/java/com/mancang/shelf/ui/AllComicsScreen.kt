@@ -27,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -42,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +63,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mancang.shelf.data.ComicCard
 import com.mancang.shelf.data.ImageStore
+import com.mancang.shelf.data.ImportJob
+import com.mancang.shelf.data.ImportJobChapter
 import com.mancang.shelf.data.LibraryRepository
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableItem
@@ -69,7 +74,9 @@ import sh.calvin.reorderable.rememberReorderableLazyGridState
  * 底部导航第一栏「全部漫画」：展示设备本地所有有效漫画。
  *  - 所有漫画封面都进入漫画详情页；
  *  - 读者：搜索、浏览、进入详情；
- *  - 作者：额外可新建漫画、长按封面拖动调整作品原始顺序。
+ *  - 作者：额外可新建漫画、从文件夹 / ZIP / CBZ 批量导入、长按封面拖动调整作品原始顺序；
+ *  - 2.1：搜索词、搜索开关与滚动位置由外层 [AllComicsUiState] 保留，进入详情再返回时回到原来的位置；
+ *    存在未完成的导入任务时顶部显示「继续 / 丢弃」横幅。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -77,18 +84,49 @@ fun AllComicsScreen(
     repo: LibraryRepository,
     imageStore: ImageStore,
     isAuthor: Boolean,
+    uiState: AllComicsUiState,
+    pendingJob: ImportJob?,
     onOpenComic: (Long) -> Unit,
     onCreateComic: () -> Unit,
+    onImportFolder: () -> Unit,
+    onImportZip: () -> Unit,
+    onResumeImport: () -> Unit,
+    onDiscardImport: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val cards by repo.observeCards().collectAsStateWithLifecycle(initialValue = emptyList())
 
     var localCards by remember { mutableStateOf<List<ComicCard>>(emptyList()) }
-    var searchActive by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
+    val searchActive = uiState.searchActive
+    val query = uiState.query
 
-    val gridState = rememberLazyGridState()
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = uiState.firstIndex,
+        initialFirstVisibleItemScrollOffset = uiState.firstOffset,
+    )
+    DisposableEffect(Unit) {
+        onDispose {
+            uiState.firstIndex = gridState.firstVisibleItemIndex
+            uiState.firstOffset = gridState.firstVisibleItemScrollOffset
+            uiState.firstComicId = localCards.getOrNull(gridState.firstVisibleItemIndex - 1)?.comic?.id
+        }
+    }
+    // 列表刷新（排序 / 新增 / 删除）后：如果离开前首个可见的作品还在，回到它；已被删除则回落到最近的有效位置
+    var restoredOnce by remember { mutableStateOf(false) }
+    LaunchedEffect(localCards.size) {
+        if (!restoredOnce && localCards.isNotEmpty()) {
+            restoredOnce = true
+            val key = uiState.firstComicId
+            if (key != null) {
+                val idx = localCards.indexOfFirst { it.comic.id == key }
+                if (idx >= 0 && gridState.firstVisibleItemIndex != idx + 1) {
+                    gridState.scrollToItem(idx + 1)
+                }
+            }
+        }
+    }
+
     val reorderState = rememberReorderableLazyGridState(gridState) { from, to ->
         if (!isAuthor) return@rememberReorderableLazyGridState
         val fromId = from.key as? Long
@@ -119,6 +157,19 @@ fun AllComicsScreen(
         }
     }
 
+    var fabMenuOpen by remember { mutableStateOf(false) }
+    if (fabMenuOpen) {
+        ActionSheet(
+            title = "添加漫画",
+            actions = listOf(
+                SheetAction("新建漫画（手动添加章节与图片）") { fabMenuOpen = false; onCreateComic() },
+                SheetAction("从文件夹导入（每章一个文件夹）") { fabMenuOpen = false; onImportFolder() },
+                SheetAction("从 ZIP / CBZ 压缩包导入") { fabMenuOpen = false; onImportZip() },
+            ),
+            onDismiss = { fabMenuOpen = false },
+        )
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background,
@@ -129,12 +180,12 @@ fun AllComicsScreen(
                         Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = { searchActive = false; query = "" }) {
+                        IconButton(onClick = { uiState.searchActive = false; uiState.query = "" }) {
                             Icon(Icons.Default.ArrowBack, "关闭搜索")
                         }
                         OutlinedTextField(
                             value = query,
-                            onValueChange = { query = it },
+                            onValueChange = { uiState.query = it },
                             placeholder = { Text("搜索书名或简介") },
                             singleLine = true,
                             shape = RoundedCornerShape(24.dp),
@@ -147,7 +198,7 @@ fun AllComicsScreen(
                 TopAppBar(
                     title = { Text("漫藏", fontWeight = FontWeight.Bold) },
                     actions = {
-                        IconButton(onClick = { searchActive = true }) { Icon(Icons.Default.Search, "搜索") }
+                        IconButton(onClick = { uiState.searchActive = true }) { Icon(Icons.Default.Search, "搜索") }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 )
@@ -156,15 +207,24 @@ fun AllComicsScreen(
         floatingActionButton = {
             if (isAuthor && !searchActive) {
                 ExtendedFloatingActionButton(
-                    onClick = onCreateComic,
+                    onClick = { fabMenuOpen = true },
                     icon = { Icon(Icons.Default.Add, null) },
-                    text = { Text("新建") },
+                    text = { Text("新建 / 导入") },
                 )
             }
         },
     ) { padding ->
         if (localCards.isEmpty() && keyword.isEmpty() && !searchActive) {
-            EmptyAllComics(isAuthor, Modifier.padding(padding).fillMaxSize(), onCreateComic)
+            EmptyAllComics(
+                isAuthor = isAuthor,
+                modifier = Modifier.padding(padding).fillMaxSize(),
+                onCreate = onCreateComic,
+                onImportFolder = onImportFolder,
+                onImportZip = onImportZip,
+                pendingJob = pendingJob,
+                onResumeImport = onResumeImport,
+                onDiscardImport = onDiscardImport,
+            )
         } else {
             LazyVerticalGrid(
                 state = gridState,
@@ -174,6 +234,11 @@ fun AllComicsScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                if (isAuthor && pendingJob != null) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "pending-import") {
+                        PendingImportBanner(pendingJob, onResumeImport, onDiscardImport)
+                    }
+                }
                 item(span = { GridItemSpan(maxLineSpan) }, key = "all-header") {
                     Row(
                         Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -230,6 +295,36 @@ fun AllComicsScreen(
     }
 }
 
+/** 未完成的导入任务横幅：继续 / 丢弃。 */
+@Composable
+private fun PendingImportBanner(job: ImportJob, onResume: () -> Unit, onDiscard: () -> Unit) {
+    val done = job.chapters.count { it.status == ImportJobChapter.STATUS_STAGED }
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(
+                "未完成的导入任务",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Text(
+                "《${job.title.ifBlank { job.sourceName }}》 · 已完成 $done / ${job.chapters.size} 话",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Row {
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onDiscard) { Text("丢弃") }
+                TextButton(onClick = onResume) { Text("继续导入") }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ComicCardItem(
     card: ComicCard,
@@ -271,24 +366,41 @@ private fun ComicCardItem(
 }
 
 @Composable
-private fun EmptyAllComics(isAuthor: Boolean, modifier: Modifier = Modifier, onCreate: () -> Unit) {
+private fun EmptyAllComics(
+    isAuthor: Boolean,
+    modifier: Modifier = Modifier,
+    onCreate: () -> Unit,
+    onImportFolder: () -> Unit,
+    onImportZip: () -> Unit,
+    pendingJob: ImportJob?,
+    onResumeImport: () -> Unit,
+    onDiscardImport: () -> Unit,
+) {
     Column(
-        modifier,
+        modifier.padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        if (isAuthor && pendingJob != null) {
+            PendingImportBanner(pendingJob, onResumeImport, onDiscardImport)
+            Spacer(Modifier.height(20.dp))
+        }
         Text("📚", style = MaterialTheme.typography.displayMedium)
         Spacer(Modifier.height(12.dp))
         Text("还没有漫画作品", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))
         if (isAuthor) {
             Text(
-                "点击右下角「新建」创建第一部作品",
+                "点击右下角「新建 / 导入」创建作品，或批量导入已有的漫画文件夹 / ZIP / CBZ",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(18.dp))
-            TextButton(onClick = onCreate) { Text("新建漫画") }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onCreate) { Text("新建漫画") }
+                TextButton(onClick = onImportFolder) { Text("从文件夹导入") }
+                TextButton(onClick = onImportZip) { Text("从 ZIP / CBZ 导入") }
+            }
         } else {
             Text(
                 "请切换到作者模式后创建漫画作品",

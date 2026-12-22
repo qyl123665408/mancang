@@ -12,7 +12,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 /** 图片管理页要提交的一张图片（id = 0 表示本次新导入）。 */
 data class PageDraftItem(
@@ -21,6 +24,12 @@ data class PageDraftItem(
     val originalName: String,
     val width: Int,
     val height: Int,
+)
+
+/** 保存图片管理草稿的结果：ok 为 true 时 cleanupPending 是提交成功后清理失败、待稍后重试的文件。 */
+data class SaveChapterResult(
+    val ok: Boolean,
+    val cleanupPending: List<String> = emptyList(),
 )
 
 data class ContinueTarget(val chapterId: Long, val chapterIndex: Int, val pageIndex: Int)
@@ -43,16 +52,34 @@ sealed interface CoverEdit {
     data class FromUri(val uri: Uri) : CoverEdit
 }
 
+/** 2.1 章节封面设置页的保存意图。 */
+sealed interface ChapterCoverEdit {
+    /** 自动使用倒数第二张有效图片（默认规则） */
+    data object AutoSecondLast : ChapterCoverEdit
+    /** 自动使用第一张有效图片 */
+    data object AutoFirst : ChapterCoverEdit
+    /** 从本话某张图片裁剪（fileName 为 library 原图文件名） */
+    data class FromPage(val fileName: String, val crop: ImageStore.CropSpec = ImageStore.CropSpec()) : ChapterCoverEdit
+    /** 从手机选择独立图片并裁剪 */
+    data class FromUri(val uri: Uri, val crop: ImageStore.CropSpec = ImageStore.CropSpec()) : ChapterCoverEdit
+}
+
 /**
- * 漫画的全部业务操作：书库 / 个人书架、漫画 / 章节 / 图片管理、阅读进度与阅读状态、回收站与存储清理。
+ * 漫画的全部业务操作：书库 / 个人书架、漫画 / 章节 / 图片管理、章节封面、阅读进度与阅读状态、回收站与存储清理。
  *
  * 双模式权限（见 [UserPreferences.mode]）：
  *  - 读者模式：只能加入/移出个人书架、阅读并记录阅读进度与阅读状态、保存进度；
- *  - 作者模式：才能创建/修改漫画、章节、图片、作品顺序、双封面、删除、回收站、备份恢复与清理。
+ *  - 作者模式：才能创建/修改漫画、章节、图片、作品顺序、双封面、章节封面、导入、删除、回收站、备份恢复与清理。
  * 作品内容的写操作在业务层统一用 [requireAuthor] 守卫（抛出 [SecurityException]），
  * 界面隐藏入口、导航拦截只是体验层的第一道防线。
  *
  * 所有删除都是软删除（deletedAt），进入回收站保留 30 天；彻底删除时才移除文件。
+ *
+ * 2.1 一致性增强：
+ *  - [saveChapterEdit]：保存前冻结并校验草稿（章节归属、图片记录、文件存在），全部改动在一个事务内提交；
+ *    任一步失败都保留原稿与原图；提交成功后才清理失去引用的旧文件，清理失败进入 [pendingDeleteFiles] 等待重试；
+ *  - [taskLock]：备份、恢复、导入提交与清理互斥执行，避免清理正在使用的文件；
+ *  - [saveProgressAsync]：带序号，较早发起的异步写入不会覆盖最后一次阅读位置。
  */
 class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val prefs: UserPreferences) {
     private val comicDao = db.comicDao()
@@ -64,8 +91,17 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
     /** 不随界面销毁的后台作用域：用于离开阅读页时把进度落盘。 */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** 备份 / 恢复 / 导入提交 / 清理之间互斥，避免清理正在使用的文件。 */
+    private val taskLock = Mutex()
+
+    suspend fun <T> runExclusive(block: suspend () -> T): T = taskLock.withLock { block() }
+
+    /** 提交成功但物理删除失败的文件（图片文件名 / 封面文件名），下次清理时重试。 */
+    private val pendingDeletePageFiles = LinkedHashSet<String>()
+    private val pendingDeleteCoverFiles = LinkedHashSet<String>()
+
     /** 业务层作者权限守卫：读者模式下任何修改作品内容 / 备份恢复 / 回收站的调用都会被拒绝。 */
-    private fun requireAuthor() {
+    fun requireAuthor() {
         if (prefs.currentMode != AppMode.AUTHOR) {
             throw SecurityException("当前为读者模式，请先切换到作者模式")
         }
@@ -161,9 +197,9 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
         }
         withContext(Dispatchers.IO) {
             val oldShelf = existing?.coverFileName
-            if (oldShelf != null && oldShelf != newShelf) imageStore.deleteCover(oldShelf)
+            if (oldShelf != null && oldShelf != newShelf && !imageStore.deleteCover(oldShelf)) pendingDeleteCoverFiles.add(oldShelf)
             val oldDetail = existing?.detailCoverFileName
-            if (oldDetail != null && oldDetail != newDetail) imageStore.deleteCover(oldDetail)
+            if (oldDetail != null && oldDetail != newDetail && !imageStore.deleteCover(oldDetail)) pendingDeleteCoverFiles.add(oldDetail)
         }
         return id
     }
@@ -233,17 +269,65 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
         }
     }
 
+    // ---------- 章节封面（作者） ----------
+    /**
+     * 保存章节封面规则（2.1）：
+     *  - 自动规则只写 chapterCoverMode，并把自选封面文件名清空；
+     *  - 自选规则先把裁剪结果写成 covers/chapter_xxx.jpg（480×640），再在一个事务里更新规则与文件名；
+     *  - 新设置提交成功后，才清理不再被引用的旧自选封面文件（清理失败进入待重试队列）。
+     * 返回 false 表示章节不存在或图片无法读取/写入。
+     */
+    suspend fun saveChapterCover(chapterId: Long, edit: ChapterCoverEdit): Boolean {
+        requireAuthor()
+        val ch = chapterDao.getActiveById(chapterId) ?: return false
+        val mode: Int
+        var newFile: String? = null
+        when (edit) {
+            is ChapterCoverEdit.AutoSecondLast -> mode = ChapterCoverMode.AUTO_SECOND_LAST
+            is ChapterCoverEdit.AutoFirst -> mode = ChapterCoverMode.AUTO_FIRST
+            is ChapterCoverEdit.FromPage -> {
+                mode = ChapterCoverMode.CUSTOM
+                newFile = withContext(Dispatchers.IO) {
+                    imageStore.saveChapterCoverFromFile(imageStore.pageFile(edit.fileName), edit.crop)
+                } ?: return false
+            }
+            is ChapterCoverEdit.FromUri -> {
+                mode = ChapterCoverMode.CUSTOM
+                newFile = withContext(Dispatchers.IO) {
+                    imageStore.saveChapterCoverFromUri(edit.uri, edit.crop)
+                } ?: return false
+            }
+        }
+        val old = ch.chapterCoverFileName
+        try {
+            db.withTransaction {
+                val cur = chapterDao.getActiveById(chapterId) ?: throw IllegalStateException("章节不存在或已被删除")
+                chapterDao.updateChapterCover(cur.id, mode, newFile, System.currentTimeMillis())
+            }
+        } catch (e: Exception) {
+            newFile?.let { withContext(Dispatchers.IO) { imageStore.deleteCover(it) } }
+            throw e
+        }
+        if (!old.isNullOrEmpty() && old != newFile) {
+            withContext(Dispatchers.IO) {
+                if (!imageStore.deleteCover(old)) pendingDeleteCoverFiles.add(old)
+            }
+        }
+        return true
+    }
+
     // ---------- 图片（编辑页，作者） ----------
     suspend fun listPages(chapterId: Long): List<PageEntity> = pageDao.getActive(chapterId)
 
     /**
-     * 保存一话的编辑结果：
-     *  - 更新章节标题；
-     *  - 新导入的图片按顺序插入（id = 0）；
-     *  - 已有图片更新排序位置、原文件名（替换后的文件名也会更新）；
-     *  - 被移除的已有图片进入回收站（软删除，文件保留以便恢复）；
-     *  - 被替换掉的旧文件（obsoleteFiles，仅包含仍留在草稿里的图片）在保存成功后物理删除；
-     *  - coverSourceFile 不为空时，把这张图复制为书架封面。
+     * 保存一话的编辑结果（2.1 保护版）：
+     *  1. 校验章节仍存在且属于当前作品（调用方传 expectedComicId 时）、草稿没有重复记录 / 重复文件、
+     *     每个待保存文件都真实存在且非空；
+     *  2. 需要时先根据草稿生成新的书架封面 / 章节封面（失败直接返回 ok = false，不改数据库）；
+     *  3. 在一个事务中更新标题、页序、图片记录、删除标记、书架封面与章节封面引用；任何一步失败整体回滚，
+     *     原稿与原图保持不变，并把本次新生成的封面文件清理掉；
+     *  4. 提交成功后才清理失去引用的旧文件（被替换的旧图、未使用的新文件、旧封面），
+     *     清理失败的文件进入待重试队列，不会因为清理失败而重复插入图片。
      */
     suspend fun saveChapterEdit(
         chapterId: Long,
@@ -252,51 +336,167 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
         removedIds: List<Long>,
         coverSourceFile: String?,
         obsoleteFiles: List<String>,
-    ) {
+        unusedNewFiles: List<String> = emptyList(),
+        chapterCoverSourceFile: String? = null,
+        expectedComicId: Long? = null,
+    ): SaveChapterResult {
         requireAuthor()
-        val chapter = chapterDao.getActiveById(chapterId) ?: return
-        val now = System.currentTimeMillis()
-        db.withTransaction {
-            if (title.trim().isNotEmpty()) chapterDao.updateTitle(chapterId, title.trim(), now)
-            drafts.forEachIndexed { index, d ->
-                if (d.id == 0L) {
-                    pageDao.insert(
-                        PageEntity(
-                            chapterId = chapterId,
-                            fileName = d.fileName,
-                            originalName = d.originalName,
-                            width = d.width,
-                            height = d.height,
-                            sortOrder = index,
-                        )
-                    )
-                } else {
-                    pageDao.updateForEdit(d.id, d.fileName, d.originalName, d.width, d.height, index)
-                }
-            }
-            if (removedIds.isNotEmpty()) pageDao.softDelete(removedIds, now)
+        val chapter = chapterDao.getActiveById(chapterId)
+            ?: throw IllegalStateException("章节不存在或已被删除，无法保存")
+        if (expectedComicId != null && chapter.comicId != expectedComicId) {
+            throw IllegalStateException("章节不属于当前作品，无法保存")
         }
-        withContext(Dispatchers.IO) {
-            obsoleteFiles.forEach { imageStore.deletePageFiles(it) }
+        val existingPages = pageDao.getActive(chapterId)
+        val existingById = existingPages.associateBy { it.id }
+
+        // ---- 保存前固定并校验本次提交的快照 ----
+        val items = drafts.map { it.copy() }
+        val seenIds = HashSet<Long>()
+        val seenFiles = HashSet<String>()
+        for (d in items) {
+            if (!seenFiles.add(d.fileName)) {
+                throw IllegalStateException("图片列表中有重复的文件：${d.originalName.ifBlank { d.fileName }}")
+            }
+            val f = imageStore.pageFile(d.fileName)
+            if (!f.exists() || f.length() <= 0L) {
+                throw IllegalStateException("待保存的图片文件缺失：${d.originalName.ifBlank { d.fileName }}")
+            }
+            if (d.id == 0L) continue
+            if (d.id !in existingById) {
+                throw IllegalStateException("图片记录已变化，请返回重新打开本章节后再试")
+            }
+            if (!seenIds.add(d.id)) {
+                throw IllegalStateException("图片列表中有重复的记录")
+            }
+        }
+        val validRemoved = removedIds.filter { it in existingById.keys && it !in seenIds }
+        val trimmedTitle = title.trim()
+
+        // ---- 提交前生成新封面文件（失败不影响数据库） ----
+        var newShelfCover: String? = null
+        var newChapterCover: String? = null
+        try {
             if (coverSourceFile != null) {
-                val newCover = imageStore.saveCoverFromFile(imageStore.pageFile(coverSourceFile))
-                if (newCover != null) {
-                    val old = comicDao.getActiveById(chapter.comicId)?.coverFileName
-                    comicDao.updateCover(chapter.comicId, newCover, System.currentTimeMillis())
-                    if (old != null && old != newCover) imageStore.deleteCover(old)
+                if (coverSourceFile !in seenFiles) throw IllegalStateException("指定的书架封面图片不在本次保存的列表中")
+                newShelfCover = withContext(Dispatchers.IO) {
+                    imageStore.saveCoverFromFile(imageStore.pageFile(coverSourceFile), maxSize = 1200, prefix = "cover_")
+                } ?: throw IllegalStateException("书架封面生成失败：图片无法读取或存储空间不足")
+            }
+            if (chapterCoverSourceFile != null) {
+                if (chapterCoverSourceFile !in seenFiles) throw IllegalStateException("指定的章节封面图片不在本次保存的列表中")
+                newChapterCover = withContext(Dispatchers.IO) {
+                    imageStore.saveChapterCoverFromFile(imageStore.pageFile(chapterCoverSourceFile))
+                } ?: throw IllegalStateException("章节封面生成失败：图片无法读取或存储空间不足")
+            }
+        } catch (e: Exception) {
+            withContext(Dispatchers.IO) {
+                newShelfCover?.let { imageStore.deleteCover(it) }
+                newChapterCover?.let { imageStore.deleteCover(it) }
+            }
+            throw e
+        }
+
+        var oldShelf: String? = null
+        var oldChapterCover: String? = null
+        try {
+            db.withTransaction {
+                // 事务内再次确认章节仍存在、属于同一作品
+                val ch = chapterDao.getActiveById(chapterId)
+                    ?: throw IllegalStateException("章节不存在或已被删除，无法保存")
+                if (ch.comicId != chapter.comicId) throw IllegalStateException("章节归属已变化，无法保存")
+                val now = System.currentTimeMillis()
+                if (trimmedTitle.isNotEmpty()) chapterDao.updateTitle(chapterId, trimmedTitle, now)
+                items.forEachIndexed { index, d ->
+                    if (d.id == 0L) {
+                        pageDao.insert(
+                            PageEntity(
+                                chapterId = chapterId,
+                                fileName = d.fileName,
+                                originalName = d.originalName,
+                                width = d.width,
+                                height = d.height,
+                                sortOrder = index,
+                            )
+                        )
+                    } else {
+                        pageDao.updateForEdit(d.id, d.fileName, d.originalName, d.width, d.height, index)
+                    }
+                }
+                if (validRemoved.isNotEmpty()) pageDao.softDelete(validRemoved, now)
+                if (newShelfCover != null) {
+                    val comic = comicDao.getActiveById(ch.comicId)
+                        ?: throw IllegalStateException("所属漫画不存在或已被删除")
+                    oldShelf = comic.coverFileName
+                    comicDao.updateCover(ch.comicId, newShelfCover, now)
+                }
+                if (newChapterCover != null) {
+                    oldChapterCover = ch.chapterCoverFileName
+                    chapterDao.updateChapterCover(chapterId, ChapterCoverMode.CUSTOM, newChapterCover, now)
+                }
+            }
+        } catch (e: Exception) {
+            // 事务已回滚：清理本次新生成的封面文件，原稿与原图保持不变
+            withContext(Dispatchers.IO) {
+                newShelfCover?.let { imageStore.deleteCover(it) }
+                newChapterCover?.let { imageStore.deleteCover(it) }
+            }
+            throw e
+        }
+
+        // ---- 提交成功后才清理失去引用的旧文件 ----
+        val pending = ArrayList<String>()
+        withContext(Dispatchers.IO) {
+            val pageDeletes = LinkedHashSet<String>().apply {
+                addAll(obsoleteFiles)
+                addAll(unusedNewFiles)
+            }
+            // 本次新保存的图片文件、仍留在草稿里的文件、被删除但进入回收站的原始文件都不能删
+            val keep = HashSet<String>()
+            items.forEach { keep.add(it.fileName) }
+            removedIds.forEach { id -> existingById[id]?.fileName?.let { keep.add(it) } }
+            pageDeletes.removeAll(keep)
+            pageDeletes.forEach { name ->
+                imageStore.deletePageFiles(name)
+                if (imageStore.pageFile(name).exists()) {
+                    pendingDeletePageFiles.add(name)
+                    pending.add(name)
+                }
+            }
+            val coverDeletes = LinkedHashSet<String>().apply {
+                if (oldShelf != null && oldShelf != newShelfCover) add(oldShelf!!)
+                if (oldChapterCover != null && oldChapterCover != newChapterCover) add(oldChapterCover!!)
+            }
+            coverDeletes.forEach { name ->
+                if (!imageStore.deleteCover(name)) {
+                    pendingDeleteCoverFiles.add(name)
+                    pending.add(name)
                 }
             }
         }
+        return SaveChapterResult(ok = true, cleanupPending = pending)
     }
 
     // ---------- 阅读进度 / 阅读状态（个人使用数据，读者与作者都可写） ----------
+    private val progressSeq = AtomicLong(0)
+    private val progressWriteLock = Mutex()
+    private val lastWrittenSeq = HashMap<Long, Long>()
+
+    /**
+     * 保存阅读进度：写入前确认章节仍有效且该页仍属于这一话（快速切换章节 / 陈旧任务不得写入错误位置）。
+     * [chapterPercent] 为本次退出时的阅读百分比（0..1，展示用；可为空）。
+     */
     suspend fun saveProgress(
         comicId: Long,
         chapterId: Long,
         pageId: Long,
         pageIndexHint: Int,
         pageOffsetRatio: Float = 0f,
+        chapterPercent: Float? = null,
     ) {
+        val ch = chapterDao.getActiveById(chapterId) ?: return
+        if (ch.comicId != comicId) return
+        val page = pageDao.getActiveById(pageId) ?: return
+        if (page.chapterId != chapterId) return
         progressDao.upsert(
             ProgressEntity(
                 comicId = comicId,
@@ -304,26 +504,43 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
                 pageId = pageId,
                 pageIndexHint = pageIndexHint,
                 pageOffsetRatio = pageOffsetRatio.coerceIn(0f, 1f),
+                chapterPercent = chapterPercent?.coerceIn(0f, 1f),
                 updatedAt = System.currentTimeMillis(),
             )
         )
     }
 
-    /** 异步落盘进度（离开阅读页时调用，不阻塞界面返回）。 */
+    /**
+     * 异步落盘进度（离开阅读页时调用，不阻塞界面返回）。
+     * 每次调用分配递增序号，串行写入；如果某个较早发起的写入在较晚发起的写入之后才执行，会被丢弃，
+     * 保证「较早发起的异步写入不得覆盖最后一次阅读位置」。
+     */
     fun saveProgressAsync(
         comicId: Long,
         chapterId: Long,
         pageId: Long,
         pageIndexHint: Int,
         pageOffsetRatio: Float = 0f,
+        chapterPercent: Float? = null,
     ) {
+        val seq = progressSeq.incrementAndGet()
         appScope.launch {
-            runCatching { saveProgress(comicId, chapterId, pageId, pageIndexHint, pageOffsetRatio) }
+            runCatching {
+                progressWriteLock.withLock {
+                    val last = lastWrittenSeq[comicId] ?: 0L
+                    if (seq < last) return@withLock
+                    saveProgress(comicId, chapterId, pageId, pageIndexHint, pageOffsetRatio, chapterPercent)
+                    lastWrittenSeq[comicId] = seq
+                }
+            }
         }
     }
 
-    /** 打开某一话：该话还没有阅读状态时记为「阅读中」（已经是「已读」的保持不变）。 */
+    /** 打开某一话：该话有内容且还没有阅读状态时记为「阅读中」（已经是「已读」/「阅读中」的保持不变）。 */
     suspend fun markChapterReading(comicId: Long, chapterId: Long) {
+        val ch = chapterDao.getActiveById(chapterId) ?: return
+        if (ch.comicId != comicId) return
+        if (pageDao.getActive(chapterId).isEmpty()) return
         val current = readStateDao.get(chapterId)
         if (current?.state == ReadState.READ) return
         if (current?.state == ReadState.READING) return
@@ -337,8 +554,11 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
         )
     }
 
-    /** 读到本话末尾：标记为「已读」。 */
+    /** 读到本话末尾（最后一张图底边进入可读区域）：标记为「已读」。空章节 / 不存在的章节不会被标记。 */
     suspend fun markChapterRead(comicId: Long, chapterId: Long) {
+        val ch = chapterDao.getActiveById(chapterId) ?: return
+        if (ch.comicId != comicId) return
+        if (pageDao.getActive(chapterId).isEmpty()) return
         val current = readStateDao.get(chapterId)
         if (current?.state == ReadState.READ) return
         readStateDao.upsert(
@@ -419,6 +639,7 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
     private suspend fun purgeComicInternal(id: Long) {
         val comic = comicDao.getAnyById(id) ?: return
         val files = pageDao.getAllFileNamesByComic(id)
+        val chapterCovers = chapterDao.getAllByComic(id).mapNotNull { it.chapterCoverFileName }
         val cover = comic.coverFileName
         val detailCover = comic.detailCoverFileName
         db.withTransaction {
@@ -429,18 +650,23 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
             files.forEach { imageStore.deletePageFiles(it) }
             imageStore.deleteCover(cover)
             imageStore.deleteCover(detailCover)
+            chapterCovers.forEach { imageStore.deleteCover(it) }
         }
     }
 
     private suspend fun purgeChapterInternal(id: Long) {
         val ch = chapterDao.getAnyById(id) ?: return
         val files = pageDao.getAllByChapter(id).map { it.fileName }
+        val chapterCover = ch.chapterCoverFileName
         db.withTransaction {
             val p = progressDao.get(ch.comicId)
             if (p != null && p.chapterId == id) progressDao.delete(ch.comicId)
             chapterDao.hardDelete(id)
         }
-        withContext(Dispatchers.IO) { files.forEach { imageStore.deletePageFiles(it) } }
+        withContext(Dispatchers.IO) {
+            files.forEach { imageStore.deletePageFiles(it) }
+            imageStore.deleteCover(chapterCover)
+        }
     }
 
     private suspend fun purgePageInternal(id: Long) {
@@ -483,13 +709,28 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
     // ---------- 存储（作者） ----------
     fun storageStats(): ImageStore.StorageStats = imageStore.stats()
 
-    /** 清理没有数据库记录引用的孤立文件，返回释放的字节数（白名单同时包含书架封面与详情大图）。 */
-    suspend fun cleanupOrphans(): Long {
+    /**
+     * 清理没有数据库记录引用的孤立文件（与备份 / 恢复 / 导入提交互斥执行）。
+     * 白名单包含：全部页图（含回收站）、书架封面、详情大图、章节自选封面（含回收站里的章节）；
+     * 同时重试之前提交成功后删除失败的待清理文件。只把实际删除成功的文件计入释放空间。
+     */
+    suspend fun cleanupOrphans(): ImageStore.CleanupOutcome {
         requireAuthor()
-        return withContext(Dispatchers.IO) {
-            val referencedPages = pageDao.getAllFileNames().toSet()
-            val referencedCovers = (comicDao.getAllCoverNames() + comicDao.getAllDetailCoverNames()).toSet()
-            imageStore.cleanupOrphans(referencedPages, referencedCovers)
+        return runExclusive {
+            withContext(Dispatchers.IO) {
+                pendingDeletePageFiles.toList().forEach { name ->
+                    imageStore.deletePageFiles(name)
+                    if (!imageStore.pageFile(name).exists()) pendingDeletePageFiles.remove(name)
+                }
+                pendingDeleteCoverFiles.toList().forEach { name ->
+                    if (imageStore.deleteCover(name)) pendingDeleteCoverFiles.remove(name)
+                }
+                val referencedPages = pageDao.getAllFileNames().toSet()
+                val referencedCovers = (
+                    comicDao.getAllCoverNames() + comicDao.getAllDetailCoverNames() + chapterDao.getAllChapterCoverNames()
+                    ).toSet()
+                imageStore.cleanupOrphans(referencedPages, referencedCovers)
+            }
         }
     }
 }

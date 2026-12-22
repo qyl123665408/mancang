@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ShelfMemberEntity::class,
         ChapterReadStateEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -70,6 +70,20 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 2.0 → 2.1 的显式迁移（Room 3，禁止清空重建）：
+         *  - chapters 增加 chapterCoverMode（默认 0 = 自动倒数第二张，旧章节全部沿用 v2.0.1 规则）、chapterCoverFileName（可空）
+         *  - progress 增加 chapterPercent（可空；旧记录保持 NULL，界面回退显示「第 N / M 张」，下次阅读后补齐）
+         * 原有漫画、章节、图片 ID、排序、双封面、书架、页内位置、阅读状态与回收站记录全部保留。
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `chapters` ADD COLUMN `chapterCoverMode` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `chapters` ADD COLUMN `chapterCoverFileName` TEXT")
+                db.execSQL("ALTER TABLE `progress` ADD COLUMN `chapterPercent` REAL")
+            }
+        }
+
         fun get(context: Context): AppDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -77,7 +91,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "mancang.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -108,9 +108,13 @@ fun DetailScreen(
     imageStore: ImageStore,
     backup: BackupManager,
     isAuthor: Boolean,
+    uiState: DetailUiState,
     onBack: () -> Unit,
     onOpenReader: (comicId: Long, chapterId: Long) -> Unit,
     onOpenChapter: (chapterId: Long) -> Unit,
+    onOpenChapterCover: (chapterId: Long) -> Unit,
+    onAppendFolder: (comicId: Long) -> Unit,
+    onAppendZip: (comicId: Long) -> Unit,
     onEditComic: (comicId: Long) -> Unit,
 ) {
     val context = LocalContext.current
@@ -135,20 +139,24 @@ fun DetailScreen(
     val hasProgress = progress != null && chapters.any { it.chapter.id == progress?.chapterId && it.pageCount > 0 }
     val heroFile = detailHeroFileFor(card?.comic, card?.firstPageFile, imageStore)
 
-    var descExpanded by rememberSaveable { mutableStateOf(false) }
+    // 2.1：展开状态、排序、章节搜索与滚动位置保存在 DetailUiState（由外层按漫画 id 保存），
+    // 进入阅读 / 编辑章节 / 设置章节封面再返回时保持离开时的状态
+    val descExpanded = uiState.descExpanded
+    val orderAsc = uiState.orderAsc
+    val searchVisible = uiState.searchActive
+    val searchQuery = uiState.query
     var descOverflow by remember { mutableStateOf(false) }
-    var orderAsc by rememberSaveable { mutableStateOf(true) }
-    var searchVisible by rememberSaveable { mutableStateOf(false) }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
     var localOrder by remember { mutableStateOf<List<ChapterWithInfo>?>(null) }
     var showFullImage by remember { mutableStateOf(false) }
     var topMenuOpen by remember { mutableStateOf(false) }
+    var appendMenuOpen by remember { mutableStateOf(false) }
     var chapterMenuFor by remember { mutableStateOf<ChapterWithInfo?>(null) }
     var renameFor by remember { mutableStateOf<ChapterWithInfo?>(null) }
     var deleteChapterFor by remember { mutableStateOf<ChapterWithInfo?>(null) }
     var confirmRemoveShelf by remember { mutableStateOf(false) }
     var confirmDeleteComic by remember { mutableStateOf(false) }
     var exportResult by remember { mutableStateOf<String?>(null) }
+    var exportBusy by remember { mutableStateOf(false) }
 
     // 章节列表（正序 / 倒序 + 章节名筛选）；拖拽中优先使用本地顺序
     val displayed = remember(chapters, orderAsc, searchQuery) {
@@ -159,7 +167,17 @@ fun DetailScreen(
     val listForDisplay = localOrder ?: displayed
     val canReorder = isAuthor && orderAsc && searchQuery.isBlank()
     val headerCount = if (searchVisible) 6 else 5
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = uiState.firstIndex,
+        initialFirstVisibleItemScrollOffset = uiState.firstOffset,
+    )
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            uiState.firstIndex = listState.firstVisibleItemIndex
+            uiState.firstOffset = listState.firstVisibleItemScrollOffset
+            uiState.firstChapterId = listForDisplay.getOrNull(listState.firstVisibleItemIndex - headerCount)?.chapter?.id
+        }
+    }
 
     fun persistOrder() {
         val ord = localOrder ?: return
@@ -182,13 +200,27 @@ fun DetailScreen(
         }
     }
 
+    // 2.1：单个作品导出先写到应用缓存临时文件（带完成的 ZIP 核对），成功后再复制到作者选择的位置
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) {
+            exportBusy = true
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    val out = runCatching { context.contentResolver.openOutputStream(uri) }.getOrNull()
-                    if (out == null) "无法写入所选位置" else runCatching { backup.export(listOf(comicId), out).message }.getOrElse { "导出失败：${it.message ?: "未知错误"}" }
+                    val tmpDir = imageStore.restoreTmpDir.apply { mkdirs() }
+                    val tmp = java.io.File(tmpDir, "export_${System.currentTimeMillis()}.zip")
+                    try {
+                        val summary = backup.export(listOf(comicId), tmp) { }
+                        val out = runCatching { context.contentResolver.openOutputStream(uri) }.getOrNull()
+                            ?: return@withContext "无法写入所选位置，导出未完成"
+                        out.use { o -> tmp.inputStream().use { i -> i.copyTo(o) } }
+                        "已导出《${card?.comic?.title ?: ""}》：${summary.comicCount} 本 · ${summary.chapterCount} 话 · ${summary.pageCount} 张图（${BackupManager.formatBytes(summary.fileBytes)}）"
+                    } catch (e: Exception) {
+                        "导出失败：${e.message ?: "未知错误"}"
+                    } finally {
+                        runCatching { tmp.delete() }
+                    }
                 }
+                exportBusy = false
                 exportResult = result
             }
         }
@@ -373,7 +405,7 @@ fun DetailScreen(
                                 )
                                 if (descOverflow || descExpanded) {
                                     TextButton(
-                                        onClick = { descExpanded = !descExpanded },
+                                        onClick = { uiState.descExpanded = !descExpanded },
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                                     ) { Text(if (descExpanded) "收起 ∧" else "展开 ∨", style = MaterialTheme.typography.labelMedium) }
                                 }
@@ -418,13 +450,13 @@ fun DetailScreen(
                                     )
                                 }
                                 TextButton(onClick = {
-                                    searchVisible = !searchVisible
-                                    if (!searchVisible) searchQuery = ""
+                                    uiState.searchActive = !searchVisible
+                                    if (!searchVisible) uiState.query = ""
                                 }) {
                                     Text(if (searchVisible) "取消搜索" else "搜索章节", style = MaterialTheme.typography.labelMedium)
                                 }
                                 TextButton(onClick = {
-                                    if (localOrder == null) orderAsc = !orderAsc
+                                    if (localOrder == null) uiState.orderAsc = !orderAsc
                                 }, enabled = localOrder == null) {
                                     Text(if (orderAsc) "正序 ⇅" else "倒序 ⇅", style = MaterialTheme.typography.labelMedium)
                                 }
@@ -454,12 +486,12 @@ fun DetailScreen(
                         item(key = "dir-search") {
                             OutlinedTextField(
                                 value = searchQuery,
-                                onValueChange = { searchQuery = it },
+                                onValueChange = { uiState.query = it },
                                 placeholder = { Text("搜索章节名") },
                                 leadingIcon = { Icon(Icons.Default.Search, null) },
                                 trailingIcon = {
                                     if (searchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Default.Close, "清空") }
+                                        IconButton(onClick = { uiState.query = "" }) { Icon(Icons.Default.Close, "清空") }
                                     }
                                 },
                                 singleLine = true,
@@ -583,13 +615,24 @@ fun DetailScreen(
             title = card.comic.title,
             actions = listOf(
                 SheetAction("编辑漫画（封面 / 简介）") { onEditComic(comicId) },
-                SheetAction("导出这本书（ZIP）") {
+                SheetAction("批量追加章节（从文件夹 / ZIP / CBZ）") { appendMenuOpen = true },
+                SheetAction("导出这本书（备份 ZIP）") {
                     val safe = card.comic.title.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").ifBlank { "漫画" }
                     exportLauncher.launch("$safe-${Format.dateCompact(System.currentTimeMillis())}.zip")
                 },
                 SheetAction("删除漫画（移入回收站）", destructive = true) { confirmDeleteComic = true },
             ),
             onDismiss = { topMenuOpen = false },
+        )
+    }
+    if (appendMenuOpen && card != null) {
+        ActionSheet(
+            title = "给《${card.comic.title}》追加章节",
+            actions = listOf(
+                SheetAction("从文件夹追加（每个文件夹一话，追加到末尾）") { onAppendFolder(comicId) },
+                SheetAction("从 ZIP / CBZ 追加章节（追加到末尾）") { onAppendZip(comicId) },
+            ),
+            onDismiss = { appendMenuOpen = false },
         )
     }
 
@@ -599,6 +642,7 @@ fun DetailScreen(
             title = c.chapter.title,
             actions = listOf(
                 SheetAction("编辑章节与图片") { onOpenChapter(c.chapter.id) },
+                SheetAction("设置章节封面…") { onOpenChapterCover(c.chapter.id) },
                 SheetAction("重命名") { renameFor = c },
                 SheetAction("删除这一话", destructive = true) { deleteChapterFor = c },
             ),
@@ -627,8 +671,9 @@ private fun ChapterRow(
     onMenu: () -> Unit,
     dragHandleModifier: Modifier,
 ) {
-    // 章节缩略图：取该话倒数第二张有效图片，Crop 成 42×56dp 的小片段（单张章节取该张，空章节为占位图）
-    val thumb = chapterThumbFile(c.thumbPageFile, imageStore)
+    // 2.1：章节封面按规则取图（自选 / 自动首张 / 自动倒数第二张）；自选封面缺失时回退默认并提示作者
+    val cover = chapterCoverFor(c, imageStore)
+    val thumb = cover.file
     Row(
         Modifier
             .fillMaxWidth()
@@ -664,6 +709,13 @@ private fun ChapterRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (isAuthor && cover.fallback) {
+                Text(
+                    "自选封面缺失，已回退默认",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
         ChapterStateBadge(c.readState)
         if (isAuthor) {

@@ -1,50 +1,60 @@
 package com.mancang.shelf.data
 
 import androidx.room.withTransaction
-import com.mancang.shelf.util.Format
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
+import java.security.MessageDigest
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
-/**
- * 备份文件（ZIP）结构（2.0，schema = 2）：
- *   manifest.json     书库清单：漫画（含书架封面 + 详情大图）、章节、图片顺序、阅读进度（含图内位置）、
- *                     个人书架成员关系（inShelf / shelfAddedAt）、每话阅读状态（readState）
- *   files/{fileName}  每张漫画原图
- *   covers/{name}     书架封面与详情大图
- * 缩略图不进入备份，恢复时由原图重新生成。
- *
- * 兼容性：仍可恢复 1.0 导出的 schema = 1 备份（缺少的字段取默认值：
- * detailCoverFileName = null、inShelf = null → 视为已加入书架、readState = 0、pageOffsetRatio = 0）。
- */
+/** 备份 / 恢复的业务异常：message 直接展示给作者。 */
+class BackupException(message: String) : Exception(message)
+
+/** 备份清单（manifest.json，ZIP 内根目录，固定名 manifest.json，格式版本 3）。 */
 @Serializable
 data class BackupManifest(
-    val app: String = "mancang",
-    val schema: Int = 2,
+    val app: String = APP_ID,
+    val schema: Int = CURRENT_SCHEMA,
     val exportedAt: Long = 0L,
     val comics: List<BackupComic> = emptyList(),
-)
+) {
+    companion object {
+        const val APP_ID = "mancang"
+        const val CURRENT_SCHEMA = 3
+        const val MANIFEST_NAME = "manifest.json"
+        const val FILES_PREFIX = "files/"
+        /** 1.0 / 2.0 备份把书架封面与详情大图放在 covers/ 下；2.1 起统一放到 files/ 下，恢复时兼容读取 */
+        const val LEGACY_COVERS_PREFIX = "covers/"
 
+        /**
+         * 2.1：在备份 ZIP 里查找逻辑文件名对应的条目。
+         * 先找 files/<name>（当前格式），找不到且是封面类文件时回退到旧格式的 covers/<name>。
+         */
+        fun findEntry(z: ZipFile, name: String, cover: Boolean): ZipEntry? =
+            z.getEntry(FILES_PREFIX + name) ?: if (cover) z.getEntry(LEGACY_COVERS_PREFIX + name) else null
+    }
+}
+
+/**
+ * 一部漫画的备份描述（书库记录 + 章节 + 图片 + 阅读状态 + 进度）。
+ * 2.1（schema 3）新增：章节封面规则 coverMode / coverFileName；阅读进度 chapterPercent。
+ */
 @Serializable
 data class BackupComic(
     val title: String,
     val description: String = "",
-    /** 书架封面（竖版） */
     val coverFileName: String? = null,
-    /** 2.0：详情大图（横版） */
+    /** 2.0 新增：详情大图（书架封面与详情大图分别保存、互不替代） */
     val detailCoverFileName: String? = null,
     val createdAt: Long = 0L,
-    /** 2.0：是否在个人书架中。null 表示 1.0 备份没有该字段 → 恢复时按升级规则加入书架 */
+    /** 2.0 新增：是否在个人书架；null（1.0 备份没有此字段）按升级规则视为已加入书架 */
     val inShelf: Boolean? = null,
+    /** 2.0 新增：加入书架的时间 */
     val shelfAddedAt: Long? = null,
     val chapters: List<BackupChapter> = emptyList(),
     val progress: BackupProgress? = null,
@@ -54,8 +64,12 @@ data class BackupComic(
 data class BackupChapter(
     val title: String,
     val createdAt: Long = 0L,
-    /** 2.0：0 未读 / 1 阅读中 / 2 已读 */
-    val readState: Int = 0,
+    /** 2.0 新增：阅读状态（UNREAD / READING / READ）；1.0 备份没有此字段，按未读处理 */
+    val readState: Int = ReadState.UNREAD,
+    /** 2.1 新增（schema 3）：章节封面规则 0 倒数第二张 / 1 首张 / 2 自选；旧备份缺省为 0 */
+    val coverMode: Int = ChapterCoverMode.AUTO_SECOND_LAST,
+    /** 2.1 新增（schema 3）：自选章节封面在 ZIP 内的文件名（files/ 下，chapter_ 前缀）；非自选为 null */
+    val coverFileName: String? = null,
     val pages: List<BackupPage> = emptyList(),
 )
 
@@ -72,364 +86,814 @@ data class BackupProgress(
     val chapterIndex: Int,
     val pageIndex: Int,
     val updatedAt: Long = 0L,
-    /** 2.0：图片内部阅读位置（0..1） */
+    /** 2.0 新增：该图片内部的阅读位置（0..1）；1.0 备份没有此字段按 0 处理 */
     val pageOffsetRatio: Float = 0f,
+    /** 2.1 新增（schema 3）：退出时本话阅读百分比（0..1）；旧备份为 null（界面回退显示第 N / M 张） */
+    val chapterPercent: Float? = null,
 )
 
-data class BackupResult(
-    val success: Boolean,
-    val message: String,
-    val comics: Int = 0,
-    val chapters: Int = 0,
-    val pages: Int = 0,
+/** 2.1：备份写入结果。 */
+data class ExportSummary(
+    val comicCount: Int,
+    val chapterCount: Int,
+    val pageCount: Int,
+    val fileBytes: Long,
 )
 
-class BackupManager(db: AppDatabase, private val imageStore: ImageStore, private val prefs: UserPreferences) {
-    private val json = Json {
-        prettyPrint = true
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
-    private val db = db
+/** 恢复前预览里的一部作品。 */
+data class RestoreComicInfo(
+    val title: String,
+    val chapterCount: Int,
+    val pageCount: Int,
+    /** 与书库中现有作品内容完全相同 / 同名不同内容时，对应的现有漫画 id */
+    val existingId: Long? = null,
+)
+
+/**
+ * 2.1：恢复前只读校验与大小核算的结果（不改动书库）。
+ * [fatal] 非空表示不能继续恢复（版本过高 / 清单损坏 / 缺文件等），并指出具体对象。
+ */
+data class InspectResult(
+    val schema: Int,
+    val exportedAt: Long,
+    val zipBytes: Long,
+    /** 备份包解压后全部文件条目的总大小（预估，条目大小未知时偏小） */
+    val extractedBytes: Long,
+    /** 恢复到书库预计占用：原图 + 封面 + 章节封面 + 缩略图估算 */
+    val writeBytes: Long,
+    /** 写入前需要预留的余量 */
+    val safetyBytes: Long,
+    val totalComics: Int,
+    val totalChapters: Int,
+    val totalPages: Int,
+    val identical: List<RestoreComicInfo>,
+    val conflicts: List<RestoreComicInfo>,
+    val others: List<RestoreComicInfo>,
+    val issues: List<String>,
+    val fatal: String? = null,
+) {
+    val recoverable: Int get() = identical.size + conflicts.size + others.size
+}
+
+/** 同名但内容不同时的处理方式。 */
+enum class ConflictChoice { SKIP, SAVE_AS_COPY }
+
+data class RestoreOptions(
+    /** 与现有内容完全相同的作品：默认跳过 */
+    val skipIdentical: Boolean = true,
+    /** 同名但内容不同：跳过或另存副本（不自动覆盖） */
+    val conflictChoice: ConflictChoice = ConflictChoice.SKIP,
+)
+
+data class RestoreResult(
+    val restoredComics: Int,
+    val restoredChapters: Int,
+    val restoredPages: Int,
+    val skippedIdentical: Int,
+    val skippedConflicts: Int,
+    val renamedCopies: Int,
+    val notes: List<String> = emptyList(),
+)
+
+/**
+ * 备份与恢复（2.1）：
+ *
+ * 备份：把漫画记录、章节（含封面规则 / 自选封面）、图片原图与封面写成一个 ZIP（manifest.json + files/）。
+ *  - 全量备份不包含回收站、草稿与孤立文件；导出前先检查所有引用文件存在（缺失则指出具体文件并取消）；
+ *  - 导出完成后重新打开 ZIP 核对条目数与清单，确认为完整可读的压缩包才算成功。
+ *
+ * 恢复：先只读 [inspect]（版本、清单完整性、缺文件、重复项与同名冲突、预计空间），作者确认后再 [restore]。
+ *  - 兼容格式 1、2、3；格式高于 3 时阻止并提示先升级应用；
+ *  - 与现有作品标题与章节内容完全相同 → 默认跳过，不重复写入；同名但内容不同 → 跳过或另存副本，不自动覆盖；
+ *  - 缺文件、自选封面缺失、校验失败时阻止恢复并指出具体作品 / 章节 / 文件；
+ *  - 写入前与写入中持续检查可用空间；任一本失败时回滚本次新增的全部文件（不破坏原书库）；
+ *  - 与备份、导入提交、清理互斥执行（[LibraryRepository.runExclusive]）。
+ */
+class BackupManager(private val repo: LibraryRepository) {
+    private val db = repo.db
+    private val imageStore = repo.imageStore
     private val comicDao = db.comicDao()
     private val chapterDao = db.chapterDao()
     private val pageDao = db.pageDao()
     private val progressDao = db.progressDao()
     private val readStateDao = db.readStateDao()
 
-    private fun authorOnly(): BackupResult? =
-        if (prefs.currentMode != AppMode.AUTHOR) BackupResult(false, "当前为读者模式，请先切换到作者模式") else null
+    private val json = Json {
+        prettyPrint = true
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+    private val lenientJson = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
+    // ==================== 导出 ====================
 
     /**
-     * 导出指定漫画（comicIds 为 null 时导出整个书架）。
-     * 导出前先核对清单引用的每个原图与封面文件都真实存在：只要有缺失就整体失败，
-     * 不会生成一份「看起来成功但缺图」的备份。
+     * 导出备份：[comicIds] 为 null 表示备份全部漫画，否则只备份指定的有效漫画。
+     * 文件缺失 / 空间不足 / 写入中断时抛出 [BackupException]，并删除未完成的输出文件。
      */
-    suspend fun export(comicIds: List<Long>?, out: OutputStream): BackupResult = withContext(Dispatchers.IO) {
-        authorOnly()?.let { return@withContext it }
-        try {
-            val comics = if (comicIds == null) comicDao.getActive() else comicIds.mapNotNull { comicDao.getActiveById(it) }
-            val shelfMembers = comicDao.getAllShelfMembers().associateBy { it.comicId }
-            val readStates = readStateDao.getAll().associateBy { it.chapterId }
-            val manifestComics = ArrayList<BackupComic>()
-            val pageFiles = LinkedHashSet<String>()
-            val coverFiles = LinkedHashSet<String>()
-            for (c in comics) {
-                val chapters = chapterDao.getActive(c.id)
-                val chapterIdToIndex = HashMap<Long, Int>()
-                val backupChapters = ArrayList<BackupChapter>()
-                for ((ci, ch) in chapters.withIndex()) {
-                    chapterIdToIndex[ch.id] = ci
-                    val pages = pageDao.getActive(ch.id)
-                    pages.forEach { pageFiles.add(it.fileName) }
-                    backupChapters.add(
+    suspend fun export(comicIds: List<Long>?, outFile: File, onProgress: (String) -> Unit = {}): ExportSummary =
+        repo.runExclusive {
+            repo.requireAuthor()
+            withContext(Dispatchers.IO) { exportInternal(comicIds, outFile, onProgress) }
+        }
+
+    private fun exportInternal(comicIds: List<Long>?, outFile: File, onProgress: (String) -> Unit): ExportSummary {
+        val comics = if (comicIds == null) {
+            kotlinx.coroutines.runBlocking { comicDao.getAllActive() }
+        } else {
+            kotlinx.coroutines.runBlocking { comicIds.mapNotNull { comicDao.getActiveById(it) } }
+        }
+        if (comics.isEmpty()) throw BackupException("没有可备份的漫画")
+
+        onProgress("正在检查要备份的文件…")
+        // 1) 前检：列出所有需要打包的文件，确认全部存在
+        data class PlanComic(val comic: ComicEntity, val chapters: List<ChapterEntity>, val pages: List<List<PageEntity>>)
+        val plans = comics.map { comic ->
+            val chapters = kotlinx.coroutines.runBlocking { chapterDao.getActive(comic.id) }
+            val pages = chapters.map { ch -> kotlinx.coroutines.runBlocking { pageDao.getActive(ch.id) } }
+            PlanComic(comic, chapters, pages)
+        }
+        val entryNames = LinkedHashSet<String>()
+        val missing = ArrayList<String>()
+        val totalBytes = ArrayList<Long>()
+        fun checkCover(name: String?, owner: String) {
+            if (name.isNullOrEmpty()) return
+            val f = imageStore.coverFile(name)
+            if (!f.exists() || f.length() <= 0) {
+                missing.add("封面：$name（$owner）")
+            } else {
+                entryNames.add(name)
+                totalBytes.add(f.length())
+            }
+        }
+        for (p in plans) {
+            checkCover(p.comic.coverFileName, "作品《${p.comic.title}》")
+            checkCover(p.comic.detailCoverFileName, "作品《${p.comic.title}》详情大图")
+            p.chapters.forEachIndexed { ci, ch ->
+                checkCover(ch.chapterCoverFileName, "作品《${p.comic.title}》章节「${ch.title}」自定义封面")
+                p.pages[ci].forEach { pg ->
+                    val f = imageStore.pageFile(pg.fileName)
+                    if (!f.exists() || f.length() <= 0) {
+                        missing.add("图片：${pg.fileName}（《${p.comic.title}》·「${ch.title}」${pg.originalName.ifBlank { "" }}）")
+                    } else {
+                        entryNames.add(pg.fileName)
+                        totalBytes.add(f.length())
+                    }
+                }
+            }
+        }
+        if (missing.isNotEmpty()) {
+            throw BackupException("以下文件缺失，无法完成备份，请先清理或修复后再试：\n" + missing.take(12).joinToString("\n") +
+                if (missing.size > 12) "\n… 共 ${missing.size} 个" else "")
+        }
+        val estimated = totalBytes.sum() + 64 * 1024
+        val parent = outFile.parentFile
+        if (parent != null && !parent.exists()) parent.mkdirs()
+        if ((parent ?: outFile).usableSpace < estimated + SAFETY_MARGIN_BYTES) {
+            throw BackupException("存储空间不足，无法完成备份（约需 ${formatBytes(estimated)}，可用 ${formatBytes((parent ?: outFile).usableSpace)}）")
+        }
+
+        // 2) 组装清单
+        val manifest = BackupManifest(
+            exportedAt = System.currentTimeMillis(),
+            comics = plans.map { p ->
+                BackupComic(
+                    title = p.comic.title,
+                    description = p.comic.description,
+                    coverFileName = p.comic.coverFileName,
+                    detailCoverFileName = p.comic.detailCoverFileName,
+                    createdAt = p.comic.createdAt,
+                    inShelf = kotlinx.coroutines.runBlocking { comicDao.getShelfMember(p.comic.id) } != null,
+                    shelfAddedAt = kotlinx.coroutines.runBlocking { comicDao.getShelfMember(p.comic.id) }?.addedAt,
+                    chapters = p.chapters.mapIndexed { ci, ch ->
                         BackupChapter(
                             title = ch.title,
                             createdAt = ch.createdAt,
-                            readState = readStates[ch.id]?.state ?: ReadState.UNREAD,
-                            pages = pages.map { BackupPage(it.fileName, it.originalName, it.width, it.height) },
+                            readState = readStateOf(kotlinx.coroutines.runBlocking { readStateDao.get(ch.id) }?.state),
+                            coverMode = ch.chapterCoverMode,
+                            coverFileName = if (ch.chapterCoverMode == ChapterCoverMode.CUSTOM) ch.chapterCoverFileName else null,
+                            pages = p.pages[ci].map { pg ->
+                                BackupPage(pg.fileName, pg.originalName, pg.width, pg.height)
+                            },
                         )
-                    )
+                    },
+                    progress = kotlinx.coroutines.runBlocking { progressDao.get(p.comic.id) }?.let { pr ->
+                        BackupProgress(
+                            chapterIndex = p.chapters.indexOfFirst { it.id == pr.chapterId }.coerceAtLeast(0),
+                            pageIndex = p.pages.getOrNull(p.chapters.indexOfFirst { it.id == pr.chapterId }.coerceAtLeast(0))
+                                ?.indexOfFirst { it.id == pr.pageId }?.coerceAtLeast(0) ?: 0,
+                            updatedAt = pr.updatedAt,
+                            pageOffsetRatio = pr.pageOffsetRatio,
+                            chapterPercent = pr.chapterPercent,
+                        )
+                    },
+                )
+            },
+        )
+
+        // 3) 写入 ZIP
+        var writtenFiles = 0
+        var writtenPages = 0
+        var writtenChapters = 0
+        try {
+            ZipOutputStream(outFile.outputStream().buffered()).use { zos ->
+                zos.putNextEntry(ZipEntry(BackupManifest.MANIFEST_NAME))
+                zos.write(json.encodeToString(BackupManifest.serializer(), manifest).toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                fun putFile(file: File, entryName: String) {
+                    zos.putNextEntry(ZipEntry(BackupManifest.FILES_PREFIX + entryName))
+                    file.inputStream().use { input -> input.copyTo(zos) }
+                    zos.closeEntry()
                 }
-                var progress: BackupProgress? = null
-                val pr = progressDao.get(c.id)
-                if (pr != null) {
-                    val ci = chapterIdToIndex[pr.chapterId]
-                    if (ci != null) {
-                        val pages = pageDao.getActive(pr.chapterId)
-                        val pi = pages.indexOfFirst { it.id == pr.pageId }
-                        if (pi >= 0) {
-                            progress = BackupProgress(
-                                chapterIndex = ci,
-                                pageIndex = pi,
-                                updatedAt = pr.updatedAt,
-                                pageOffsetRatio = pr.pageOffsetRatio,
-                            )
+                for (p in plans) {
+                    writtenChapters += p.chapters.size
+                    fun addCover(name: String?) {
+                        if (name.isNullOrEmpty() || name !in entryNames) return
+                        putFile(imageStore.coverFile(name), name)
+                        entryNames.remove(name)
+                        writtenFiles++
+                    }
+                    addCover(p.comic.coverFileName)
+                    addCover(p.comic.detailCoverFileName)
+                    p.chapters.forEachIndexed { ci, ch ->
+                        onProgress("正在写入《${p.comic.title}》「${ch.title}」…")
+                        if (ch.chapterCoverMode == ChapterCoverMode.CUSTOM) addCover(ch.chapterCoverFileName)
+                        p.pages[ci].forEach { pg ->
+                            if (pg.fileName in entryNames) {
+                                putFile(imageStore.pageFile(pg.fileName), pg.fileName)
+                                entryNames.remove(pg.fileName)
+                                writtenFiles++
+                                writtenPages++
+                            }
                         }
                     }
                 }
-                c.coverFileName?.let { coverFiles.add(it) }
-                c.detailCoverFileName?.let { coverFiles.add(it) }
-                val member = shelfMembers[c.id]
-                manifestComics.add(
-                    BackupComic(
-                        title = c.title,
-                        description = c.description,
-                        coverFileName = c.coverFileName,
-                        detailCoverFileName = c.detailCoverFileName,
-                        createdAt = c.createdAt,
-                        inShelf = member != null,
-                        shelfAddedAt = member?.addedAt,
-                        chapters = backupChapters,
-                        progress = progress,
-                    )
-                )
+                zos.finish()
+                zos.flush()
             }
+        } catch (e: IOException) {
+            outFile.delete()
+            throw BackupException("写入备份文件失败（存储空间不足或存储不可用）：${e.message ?: "未知错误"}，未生成备份")
+        } catch (e: Throwable) {
+            outFile.delete()
+            throw e
+        }
 
-            // 完整性检查：缺少任何被引用的文件都直接失败，避免提示「导出成功」却丢了图片
-            val missing = ArrayList<String>()
-            pageFiles.forEach { if (!imageStore.pageFile(it).exists()) missing.add("原图 $it") }
-            coverFiles.forEach { if (!imageStore.coverFile(it).exists()) missing.add("封面 $it") }
-            if (missing.isNotEmpty()) {
-                return@withContext BackupResult(
-                    false,
-                    "导出失败：有 ${missing.size} 个图片文件缺失，无法生成完整备份（如 ${missing.first()}）",
-                )
+        // 4) 写入完成后重新打开核对：清单可读、条目数与写入记录一致
+        onProgress("正在核对备份文件…")
+        try {
+            ZipFile(outFile).use { zip ->
+                val entries = zip.entries().toList()
+                val manifestEntry = zip.getEntry(BackupManifest.MANIFEST_NAME)
+                    ?: throw BackupException("备份文件核对失败：缺少清单")
+                val parsed = zip.getInputStream(manifestEntry).use { lenientJson.decodeFromString(BackupManifest.serializer(), it.readBytes().toString(Charsets.UTF_8)) }
+                if (parsed.comics.size != plans.size) throw BackupException("备份文件核对失败：作品数量不一致")
+                if (entries.size != writtenFiles + 1) throw BackupException("备份文件核对失败：文件条目数不一致（可能存储空间不足）")
             }
+        } catch (e: BackupException) {
+            outFile.delete()
+            throw BackupException((e.message ?: "备份文件核对失败") + "，未生成备份")
+        } catch (e: Throwable) {
+            outFile.delete()
+            throw BackupException("备份文件核对失败：${e.message ?: "ZIP 损坏"}，未生成备份")
+        }
+        return ExportSummary(
+            comicCount = plans.size,
+            chapterCount = writtenChapters,
+            pageCount = writtenPages,
+            fileBytes = outFile.length(),
+        )
+    }
 
-            val manifest = BackupManifest(exportedAt = System.currentTimeMillis(), comics = manifestComics)
-            ZipOutputStream(out.buffered()).use { zos ->
-                zos.putNextEntry(ZipEntry("manifest.json"))
-                zos.write(json.encodeToString(manifest).toByteArray(Charsets.UTF_8))
-                zos.closeEntry()
-                for (name in pageFiles) {
-                    val f = imageStore.pageFile(name)
-                    zos.putNextEntry(ZipEntry("files/$name"))
-                    f.inputStream().use { it.copyTo(zos) }
-                    zos.closeEntry()
-                }
-                for (name in coverFiles) {
-                    val f = imageStore.coverFile(name)
-                    zos.putNextEntry(ZipEntry("covers/$name"))
-                    f.inputStream().use { it.copyTo(zos) }
-                    zos.closeEntry()
-                }
-            }
-            BackupResult(
-                success = true,
-                message = "已导出 ${manifestComics.size} 本漫画",
-                comics = manifestComics.size,
-                chapters = manifestComics.sumOf { it.chapters.size },
-                pages = manifestComics.sumOf { c -> c.chapters.sumOf { it.pages.size } },
+    // ==================== 只读校验 / 核算 ====================
+
+    /** 只读检查备份文件：不改动任何数据。可能抛出 IOException（无法打开文件）。 */
+    suspend fun inspect(file: File): InspectResult = withContext(Dispatchers.IO) {
+        val zipBytes = file.length()
+        val zip = try {
+            ZipFile(file)
+        } catch (e: Throwable) {
+            return@withContext InspectResult(
+                schema = 0, exportedAt = 0, zipBytes = zipBytes, extractedBytes = 0, writeBytes = 0, safetyBytes = SAFETY_MARGIN_BYTES,
+                totalComics = 0, totalChapters = 0, totalPages = 0, identical = emptyList(), conflicts = emptyList(), others = emptyList(),
+                issues = emptyList(), fatal = "不是有效的漫藏备份：无法读取 ZIP 文件（文件可能已损坏）",
             )
-        } catch (e: Exception) {
-            BackupResult(false, "导出失败：${e.message ?: "未知错误"}")
+        }
+        zip.use { z ->
+            val manifestEntry = z.getEntry(BackupManifest.MANIFEST_NAME)
+                ?: return@use InspectResult(
+                    schema = 0, exportedAt = 0, zipBytes = zipBytes, extractedBytes = 0, writeBytes = 0, safetyBytes = SAFETY_MARGIN_BYTES,
+                    totalComics = 0, totalChapters = 0, totalPages = 0, identical = emptyList(), conflicts = emptyList(), others = emptyList(),
+                    issues = emptyList(), fatal = "不是有效的漫藏备份：压缩包里缺少 manifest.json",
+                )
+            val manifest = try {
+                z.getInputStream(manifestEntry).use {
+                    lenientJson.decodeFromString(BackupManifest.serializer(), it.readBytes().toString(Charsets.UTF_8))
+                }
+            } catch (e: Throwable) {
+                return@use InspectResult(
+                    schema = 0, exportedAt = 0, zipBytes = zipBytes, extractedBytes = 0, writeBytes = 0, safetyBytes = SAFETY_MARGIN_BYTES,
+                    totalComics = 0, totalChapters = 0, totalPages = 0, identical = emptyList(), conflicts = emptyList(), others = emptyList(),
+                    issues = emptyList(), fatal = "备份清单损坏，无法解析（manifest.json）",
+                )
+            }
+            val schema = manifest.schema
+            val issues = ArrayList<String>()
+            if (manifest.app != BackupManifest.APP_ID) {
+                return@use InspectResult(
+                    schema = schema, exportedAt = manifest.exportedAt, zipBytes = zipBytes, extractedBytes = 0, writeBytes = 0, safetyBytes = SAFETY_MARGIN_BYTES,
+                    totalComics = 0, totalChapters = 0, totalPages = 0, identical = emptyList(), conflicts = emptyList(), others = emptyList(),
+                    issues = emptyList(), fatal = "这不是漫藏导出的备份（清单标识为「${manifest.app}」）",
+                )
+            }
+            if (schema > BackupManifest.CURRENT_SCHEMA) {
+                return@use InspectResult(
+                    schema = schema, exportedAt = manifest.exportedAt, zipBytes = zipBytes, extractedBytes = 0, writeBytes = 0, safetyBytes = SAFETY_MARGIN_BYTES,
+                    totalComics = manifest.comics.size, totalChapters = 0, totalPages = 0, identical = emptyList(), conflicts = emptyList(), others = emptyList(),
+                    issues = emptyList(),
+                    fatal = "该备份由更高版本的漫藏创建（备份格式 v$schema，当前最高支持 v${BackupManifest.CURRENT_SCHEMA}），请先升级应用后再恢复",
+                )
+            }
+            if (schema < 1) {
+                return@use InspectResult(
+                    schema = schema, exportedAt = manifest.exportedAt, zipBytes = zipBytes, extractedBytes = 0, writeBytes = 0, safetyBytes = SAFETY_MARGIN_BYTES,
+                    totalComics = manifest.comics.size, totalChapters = 0, totalPages = 0, identical = emptyList(), conflicts = emptyList(), others = emptyList(),
+                    issues = emptyList(), fatal = "备份清单版本号无效（schema = $schema）",
+                )
+            }
+            if (schema < 3) {
+                issues.add("旧版备份（格式 v$schema）：章节封面按默认「倒数第二张」规则恢复；没有阅读百分比的进度将显示为「第 N / M 张」")
+            }
+
+            val missing = ArrayList<String>()
+            var extracted = 0L
+            var pagesBytes = 0L
+            var coverBytes = 0L
+            val entryNames = HashSet<String>()
+            fun entryOf(name: String, cover: Boolean = false): ZipEntry? = BackupManifest.findEntry(z, name, cover)
+            fun requireEntry(name: String, owner: String, cover: Boolean = false) {
+                if (name in entryNames) return
+                val e = entryOf(name, cover)
+                if (e == null || e.isDirectory) {
+                    missing.add("$name（$owner）")
+                } else {
+                    entryNames.add(name)
+                    extracted += e.size.coerceAtLeast(0)
+                }
+            }
+
+            var totalChapters = 0
+            var totalPages = 0
+            for (c in manifest.comics) {
+                val owner = "《${c.title}》"
+                c.coverFileName?.takeIf { it.isNotBlank() }?.let { name ->
+                    requireEntry(name, "$owner 书架封面", cover = true)
+                    entryOf(name, cover = true)?.let { coverBytes += it.size.coerceAtLeast(0) }
+                }
+                c.detailCoverFileName?.takeIf { it.isNotBlank() }?.let { name ->
+                    requireEntry(name, "$owner 详情大图", cover = true)
+                    entryOf(name, cover = true)?.let { coverBytes += it.size.coerceAtLeast(0) }
+                }
+                for (ch in c.chapters) {
+                    totalChapters++
+                    if (ch.coverMode == ChapterCoverMode.CUSTOM) {
+                        val name = ch.coverFileName
+                        if (name.isNullOrBlank()) {
+                            missing.add("（$owner 章节「${ch.title}」声明为自选封面但没有封面文件名）")
+                        } else {
+                            requireEntry(name, "$owner 章节「${ch.title}」自选封面", cover = true)
+                            entryOf(name, cover = true)?.let { coverBytes += it.size.coerceAtLeast(0) }
+                        }
+                    }
+                    for (pg in ch.pages) {
+                        totalPages++
+                        requireEntry(pg.fileName, "$owner 章节「${ch.title}」图片 ${pg.originalName.ifBlank { pg.fileName }}")
+                        entryOf(pg.fileName)?.let { pagesBytes += it.size.coerceAtLeast(0) }
+                    }
+                }
+            }
+            val thumbsEstimate = pagesBytes / 5
+            val writeBytes = pagesBytes + coverBytes + thumbsEstimate
+            val base = InspectResult(
+                schema = schema, exportedAt = manifest.exportedAt, zipBytes = zipBytes, extractedBytes = extracted,
+                writeBytes = writeBytes, safetyBytes = SAFETY_MARGIN_BYTES,
+                totalComics = manifest.comics.size, totalChapters = totalChapters, totalPages = totalPages,
+                identical = emptyList(), conflicts = emptyList(), others = emptyList(), issues = issues, fatal = null,
+            )
+            if (missing.isNotEmpty()) {
+                return@use base.copy(
+                    fatal = "备份包缺少以下文件，已阻止恢复（书库没有改动）：\n" + missing.take(8).joinToString("\n") +
+                        if (missing.size > 8) "\n… 共 ${missing.size} 项" else "",
+                )
+            }
+
+            // 重复项 / 同名冲突：先按标题筛选，再在后台计算内容摘要（SHA-256）
+            val libraryDigest = HashMap<String, String>()
+            val backupDigest = HashMap<String, String>()
+            fun fileDigest(f: File): String = libraryDigest.getOrPut(f.name) { imageStore.sha256Hex(f) ?: "missing:${f.name}" }
+            fun chapterDigest(pages: List<String>, digestOf: (String) -> String): String {
+                val md = MessageDigest.getInstance("SHA-256")
+                for (p in pages) {
+                    md.update(digestOf(p).toByteArray(Charsets.UTF_8))
+                    md.update('\n'.code.toByte())
+                }
+                return md.digest().joinToString("") { "%02x".format(it) }
+            }
+            fun zipDigest(name: String): String = backupDigest.getOrPut(name) {
+                try {
+                    val md = MessageDigest.getInstance("SHA-256")
+                    z.getInputStream(z.getEntry(BackupManifest.FILES_PREFIX + name)!!).use { i ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = i.read(buf)
+                            if (n <= 0) break
+                            md.update(buf, 0, n)
+                        }
+                    }
+                    md.digest().joinToString("") { "%02x".format(it) }
+                } catch (_: Throwable) {
+                    "missing:$name"
+                }
+            }
+            // 现有漫画签名缓存
+            val librarySigCache = HashMap<Long, List<Pair<String, String>>>()
+            fun librarySignature(comicId: Long): List<Pair<String, String>> = librarySigCache.getOrPut(comicId) {
+                val chapters = kotlinx.coroutines.runBlocking { chapterDao.getActive(comicId) }
+                chapters.map { ch ->
+                    val pages = kotlinx.coroutines.runBlocking { pageDao.getActive(ch.id) }
+                    ch.title to chapterDigest(pages.map { it.fileName }) { fn -> fileDigest(imageStore.pageFile(fn)) }
+                }
+            }
+            fun backupSignature(c: BackupComic): List<Pair<String, String>> =
+                c.chapters.map { ch -> ch.title to chapterDigest(ch.pages.map { it.fileName }) { fn -> zipDigest(fn) } }
+
+            val identical = ArrayList<RestoreComicInfo>()
+            val conflicts = ArrayList<RestoreComicInfo>()
+            val others = ArrayList<RestoreComicInfo>()
+            for (c in manifest.comics) {
+                val info = RestoreComicInfo(c.title, c.chapters.size, c.chapters.sumOf { it.pages.size })
+                val sameTitle = kotlinx.coroutines.runBlocking { comicDao.getActiveByTitle(c.title) }
+                if (sameTitle.isEmpty()) {
+                    others.add(info)
+                } else {
+                    val sig = backupSignature(c)
+                    val match = sameTitle.firstOrNull { librarySignature(it.id) == sig }
+                    if (match != null) identical.add(info.copy(existingId = match.id))
+                    else conflicts.add(info.copy(existingId = sameTitle.first().id))
+                }
+            }
+            base.copy(identical = identical, conflicts = conflicts, others = others)
         }
     }
 
+    // ==================== 恢复 ====================
+
     /**
-     * 从备份 ZIP 恢复：备份内容追加到现有书架末尾，不覆盖已有漫画。
-     * 步骤：读清单 → 校验清单引用的所有原图 / 封面都存在于 ZIP 中 → 解压到临时目录 →
-     * 检查剩余空间 → 数据库事务写入（漫画、双封面、书架成员、章节、阅读状态、图片、进度）→
-     * 任一步失败都会回滚数据库并清理已经复制进来的文件。
+     * 按 [options] 恢复备份（作者模式）。恢复内容全部写入成功后才在一个事务中提交数据库；
+     * 失败时删除本次新写入的所有文件、数据库不变，并抛出 [BackupException]。
      */
-    suspend fun restore(input: InputStream): BackupResult = withContext(Dispatchers.IO) {
-        authorOnly()?.let { return@withContext it }
-        val tmp = File(imageStore.restoreTmpDir, "work_" + System.currentTimeMillis())
-        try {
-            if (tmp.exists()) tmp.deleteRecursively()
-            val extractDir = File(tmp, "extract")
-            extractDir.mkdirs()
-            val zipFile = File(tmp, "backup.zip")
-            input.use { inp -> zipFile.outputStream().use { inp.copyTo(it) } }
+    suspend fun restore(file: File, options: RestoreOptions, onProgress: (String) -> Unit = {}): RestoreResult =
+        repo.runExclusive {
+            repo.requireAuthor()
+            withContext(Dispatchers.IO) { restoreInternal(file, options, onProgress) }
+        }
 
-            // 1) 读取清单，同时记下 ZIP 里实际存在的条目名
-            var manifest: BackupManifest? = null
-            val zipEntries = HashSet<String>()
-            ZipInputStream(zipFile.inputStream().buffered()).use { zis ->
-                var entry = zis.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory) {
-                        val name = entry.name
-                        zipEntries.add(name)
-                        if (name == "manifest.json") {
-                            val text = zis.readBytes().toString(Charsets.UTF_8)
-                            manifest = json.decodeFromString(BackupManifest.serializer(), text)
-                        }
-                    }
-                    entry = zis.nextEntry
-                }
-            }
-            val m = manifest ?: return@withContext BackupResult(false, "备份文件无效：缺少清单 manifest.json")
-            if (m.app != "mancang") return@withContext BackupResult(false, "这不是漫藏导出的备份文件")
-            if (m.schema > 2) return@withContext BackupResult(false, "备份由更新版本的应用导出（schema ${m.schema}），请升级后再恢复")
+    private fun restoreInternal(file: File, options: RestoreOptions, onProgress: (String) -> Unit): RestoreResult {
+        val inspect = kotlinx.coroutines.runBlocking { inspect(file) }
+        inspect.fatal?.let { throw BackupException(it) }
 
-            // 2) 校验清单引用的每一个文件都在 ZIP 里（恢复前验证，避免恢复到一半才发现缺图）
-            val missing = ArrayList<String>()
-            for (bc in m.comics) {
-                bc.coverFileName?.let { if ("covers/${File(it).name}" !in zipEntries) missing.add(it) }
-                bc.detailCoverFileName?.let { if ("covers/${File(it).name}" !in zipEntries) missing.add(it) }
-                for (ch in bc.chapters) {
-                    for (pg in ch.pages) {
-                        if ("files/${File(pg.fileName).name}" !in zipEntries) missing.add(pg.fileName)
-                    }
+        val zip = try { ZipFile(file) } catch (e: Throwable) { throw BackupException("无法读取备份文件：${e.message ?: "ZIP 损坏"}") }
+        zip.use { z ->
+            val manifest = try {
+                z.getInputStream(z.getEntry(BackupManifest.MANIFEST_NAME)!!).use {
+                    lenientJson.decodeFromString(BackupManifest.serializer(), it.readBytes().toString(Charsets.UTF_8))
                 }
+            } catch (e: Throwable) {
+                throw BackupException("备份清单损坏，无法解析")
             }
-            if (missing.isNotEmpty()) {
-                return@withContext BackupResult(
-                    false,
-                    "备份文件不完整：清单引用了 ${missing.size} 个文件，但 ZIP 中缺少（如 ${missing.first()}），已取消恢复",
+
+            // ---- 可用空间检查（原图 + 封面 + 缩略图估算 + 余量）----
+            val need = inspect.writeBytes + SAFETY_MARGIN_BYTES
+            if (repo.imageStore.libraryDir.usableSpace < need) {
+                throw BackupException(
+                    "存储空间不足，无法恢复：预计需要 ${formatBytes(need)}，当前可用 ${formatBytes(repo.imageStore.libraryDir.usableSpace)}"
                 )
             }
 
-            // 3) 解压 files/ 与 covers/（只取文件名部分，防止路径穿越）
-            ZipInputStream(zipFile.inputStream().buffered()).use { zis ->
-                var entry = zis.nextEntry
-                while (entry != null) {
-                    val name = entry.name
-                    if (!entry.isDirectory && (name.startsWith("files/") || name.startsWith("covers/"))) {
-                        val safe = name.substringAfter('/').substringAfterLast('/')
-                        if (safe.isNotEmpty() && safe != "." && safe != "..") {
-                            val dir = if (name.startsWith("files/")) "files" else "covers"
-                            val dst = File(extractDir, "$dir/$safe")
-                            dst.parentFile?.mkdirs()
-                            dst.outputStream().use { zis.copyTo(it) }
+            // ---- 决定每本作品的处理方式（重新计算，避免预览后书库变化）----
+            val notes = ArrayList<String>()
+            val toRestore = ArrayList<Pair<BackupComic, String>>() // (备份作品, 最终书名)
+            var skippedIdentical = 0
+            var skippedConflicts = 0
+            var renamed = 0
+            for (c in manifest.comics) {
+                val sameTitle = kotlinx.coroutines.runBlocking { comicDao.getActiveByTitle(c.title) }
+                if (sameTitle.isEmpty()) {
+                    toRestore.add(c to c.title)
+                    continue
+                }
+                // 先算备份签名
+                val sig = runCatching { backupSignatureOf(z, c) }.getOrNull()
+                val match = if (sig != null) {
+                    sameTitle.firstOrNull { existing ->
+                        val chapters = kotlinx.coroutines.runBlocking { chapterDao.getActive(existing.id) }
+                        val libSig = chapters.map { ch ->
+                            val pages = kotlinx.coroutines.runBlocking { pageDao.getActive(ch.id) }
+                            ch.title to chapterDigestOf(pages.map { pg -> runCatching { imageStore.sha256Hex(imageStore.pageFile(pg.fileName)) ?: "" }.getOrDefault("") })
                         }
+                        libSig == sig
                     }
-                    entry = zis.nextEntry
+                } else null
+                if (match != null) {
+                    if (options.skipIdentical) {
+                        skippedIdentical++
+                        notes.add("与现有《${c.title}》内容完全相同，已跳过")
+                    } else {
+                        val newTitle = uniqueTitle(c.title)
+                        toRestore.add(c to newTitle)
+                        renamed++
+                        notes.add("《${c.title}》内容相同，已另存为《$newTitle》")
+                    }
+                } else if (options.conflictChoice == ConflictChoice.SKIP) {
+                    skippedConflicts++
+                    notes.add("《${c.title}》与现有作品同名但内容不同，已跳过（未覆盖）")
+                } else {
+                    val newTitle = uniqueTitle(c.title)
+                    toRestore.add(c to newTitle)
+                    renamed++
+                    notes.add("《${c.title}》与现有作品同名但内容不同，已另存为《$newTitle》")
                 }
             }
 
-            // 4) 检查剩余空间：原图 + 缩略图余量（约 50%）+ 20MB 安全余量
-            val extractedBytes = File(extractDir, "files").listFiles()?.sumOf { it.length() } ?: 0L
-            if (imageStore.pageFile("").parentFile.let { it?.usableSpace ?: 0L } < extractedBytes + extractedBytes / 2 + 20L * 1024 * 1024) {
-                return@withContext BackupResult(false, "存储空间不足，无法恢复（需要约 ${Format.bytes(extractedBytes)}）")
-            }
-
-            // 5) 写入数据库并移动文件
-            val movedPageFiles = ArrayList<String>()
-            val movedCovers = ArrayList<File>()
-            var comicCount = 0
-            var chapterCount = 0
-            var pageCount = 0
+            // ---- 第一阶段：只写文件，不动数据库；记录所有新写入的文件以便失败回滚 ----
+            val createdFiles = ArrayList<File>()
+            val pending = ArrayList<PreparedComic>()
             try {
-                val now = System.currentTimeMillis()
-                var sort = comicDao.maxSortOrder() + 1
-                db.withTransaction {
-                    for (bc in m.comics) {
-                        val comicId = comicDao.insert(
-                            ComicEntity(
-                                title = bc.title.ifBlank { "未命名漫画" },
-                                description = bc.description,
-                                sortOrder = sort++,
-                                createdAt = if (bc.createdAt > 0) bc.createdAt else now,
-                                updatedAt = now,
+                onProgress("正在校验备份内容…")
+                var comicIdx = 0
+                for ((backup, finalTitle) in toRestore) {
+                    comicIdx++
+                    onProgress("正在写入第 $comicIdx / ${toRestore.size} 本：《$finalTitle》")
+                    if (repo.imageStore.libraryDir.usableSpace < need.coerceAtMost(64L * 1024 * 1024) + inspect.writeBytes / 2) {
+                        // 持续检查：空间明显不足时提前终止
+                        if (repo.imageStore.libraryDir.usableSpace < SAFETY_MARGIN_BYTES) {
+                            throw BackupException("存储空间不足，恢复已中止（已回滚，书库没有改动）")
+                        }
+                    }
+                    fun copyCover(name: String?, prefix: String, owner: String): String? {
+                        if (name.isNullOrBlank()) return null
+                        val entry = BackupManifest.findEntry(z, name, cover = true)
+                            ?: throw BackupException("备份缺少文件：$name（$owner）")
+                        val newName = try {
+                            z.getInputStream(entry).use { input -> imageStore.importCoverFromStream(input, prefix) }
+                        } catch (e: Throwable) {
+                            null
+                        } ?: throw BackupException("封面无法解码或写入失败：$name（$owner），恢复已中止")
+                        createdFiles.add(imageStore.coverFile(newName))
+                        return newName
+                    }
+
+                    val newCover = copyCover(backup.coverFileName, "cover_", "《$finalTitle》书架封面")
+                    val newDetail = copyCover(backup.detailCoverFileName, "detail_", "《$finalTitle》详情大图")
+                    val preparedChapters = ArrayList<PreparedChapter>()
+                    for (ch in backup.chapters) {
+                        val newChapterCover = if (ch.coverMode == ChapterCoverMode.CUSTOM) {
+                            copyCover(ch.coverFileName, "chapter_", "《$finalTitle》章节「${ch.title}」自选封面")
+                        } else null
+                        val newPages = ArrayList<PageEntity>()
+                        for ((pi, pg) in ch.pages.withIndex()) {
+                            if (repo.imageStore.libraryDir.usableSpace < SAFETY_MARGIN_BYTES) {
+                                throw BackupException("存储空间不足，恢复已中止（已回滚，书库没有改动）")
+                            }
+                            val entry = z.getEntry(BackupManifest.FILES_PREFIX + pg.fileName)
+                                ?: throw BackupException("备份缺少文件：${pg.fileName}（《$finalTitle》章节「${ch.title}」）")
+                            val ext = pg.fileName.substringAfterLast('.', "jpg")
+                            val imported = try {
+                                z.getInputStream(entry).use { input -> imageStore.importFromStream(input, ext, pg.originalName) }
+                            } catch (e: Throwable) {
+                                null
+                            } ?: throw BackupException(
+                                "图片损坏或无法解码：${pg.fileName}（《$finalTitle》章节「${ch.title}」），恢复已中止，书库没有改动"
+                            )
+                            createdFiles.add(repo.imageStore.pageFile(imported.fileName))
+                            createdFiles.add(repo.imageStore.thumbFile(imported.fileName))
+                            newPages.add(
+                                PageEntity(
+                                    chapterId = -1,
+                                    fileName = imported.fileName,
+                                    originalName = pg.originalName.ifBlank { pg.fileName },
+                                    width = if (pg.width > 0) pg.width else imported.width,
+                                    height = if (pg.height > 0) pg.height else imported.height,
+                                    sortOrder = pi,
+                                )
+                            )
+                        }
+                        preparedChapters.add(
+                            PreparedChapter(
+                                title = ch.title,
+                                createdAt = ch.createdAt.takeIf { it > 0 } ?: System.currentTimeMillis(),
+                                readState = ch.readState,
+                                coverMode = ch.coverMode.takeIf { it in 0..2 } ?: ChapterCoverMode.AUTO_SECOND_LAST,
+                                newCover = newChapterCover,
+                                pages = newPages,
                             )
                         )
-                        comicCount++
-                        // 书架封面
-                        if (bc.coverFileName != null) {
-                            val src = File(extractDir, "covers/${File(bc.coverFileName).name}")
-                            if (src.exists()) {
-                                val newCover = imageStore.newCoverName("cover_")
-                                val dst = File(imageStore.coverDir, newCover)
-                                if (!imageStore.copyFile(src, dst)) throw IOException("封面写入失败")
-                                comicDao.updateCover(comicId, newCover, now)
-                                movedCovers.add(dst)
-                            }
-                        }
-                        // 详情大图（2.0）
-                        if (bc.detailCoverFileName != null) {
-                            val src = File(extractDir, "covers/${File(bc.detailCoverFileName).name}")
-                            if (src.exists()) {
-                                val newDetail = imageStore.newCoverName("detail_")
-                                val dst = File(imageStore.coverDir, newDetail)
-                                if (!imageStore.copyFile(src, dst)) throw IOException("详情大图写入失败")
-                                comicDao.updateDetailCover(comicId, newDetail, now)
-                                movedCovers.add(dst)
-                            }
-                        }
-                        // 个人书架成员关系：1.0 备份没有 inShelf 字段 → 按升级规则加入书架
-                        if (bc.inShelf != false) {
-                            comicDao.insertShelf(
-                                ShelfMemberEntity(
-                                    comicId = comicId,
-                                    addedAt = bc.shelfAddedAt ?: now,
-                                )
-                            )
-                        }
-                        val chapterIds = ArrayList<Long>()
-                        for (bch in bc.chapters) {
-                            val chId = chapterDao.insert(
-                                ChapterEntity(
-                                    comicId = comicId,
-                                    title = bch.title.ifBlank { "未命名" },
-                                    sortOrder = chapterIds.size,
-                                    createdAt = if (bch.createdAt > 0) bch.createdAt else now,
-                                    updatedAt = now,
-                                )
-                            )
-                            chapterIds.add(chId)
-                            chapterCount++
-                            if (bch.readState == ReadState.READING || bch.readState == ReadState.READ) {
-                                readStateDao.upsert(
-                                    ChapterReadStateEntity(
-                                        chapterId = chId,
-                                        comicId = comicId,
-                                        state = bch.readState,
+                    }
+                    pending.add(
+                        PreparedComic(
+                            title = finalTitle,
+                            description = backup.description,
+                            createdAt = backup.createdAt.takeIf { it > 0 } ?: System.currentTimeMillis(),
+                            inShelf = backup.inShelf ?: true,
+                            shelfAddedAt = backup.shelfAddedAt,
+                            newCover = newCover,
+                            newDetail = newDetail,
+                            chapters = preparedChapters,
+                            progress = backup.progress,
+                        )
+                    )
+                }
+
+                // ---- 第二阶段：短事务写入全部记录（任何异常整体回滚）----
+                onProgress("正在保存数据…")
+                var restoredChapters = 0
+                var restoredPages = 0
+                val now = System.currentTimeMillis()
+                try {
+                    kotlinx.coroutines.runBlocking {
+                        db.withTransaction {
+                            var comicSort = comicDao.maxSortOrder()
+                            for (pc in pending) {
+                                comicSort += 1
+                                val comicId = comicDao.insert(
+                                    ComicEntity(
+                                        title = pc.title,
+                                        description = pc.description,
+                                        coverFileName = pc.newCover,
+                                        detailCoverFileName = pc.newDetail,
+                                        sortOrder = comicSort,
+                                        createdAt = pc.createdAt,
                                         updatedAt = now,
                                     )
                                 )
-                            }
-                            var pageOrder = 0
-                            for (bp in bch.pages) {
-                                val src = File(extractDir, "files/${File(bp.fileName).name}")
-                                if (!src.exists()) throw IOException("缺少原图 ${bp.fileName}")
-                                var newName = File(bp.fileName).name
-                                if (imageStore.pageFile(newName).exists()) {
-                                    newName = java.util.UUID.randomUUID().toString().replace("-", "").take(16) +
-                                        "." + newName.substringAfterLast('.', "jpg")
+                                if (pc.inShelf) {
+                                    comicDao.insertShelf(ShelfMemberEntity(comicId = comicId, addedAt = pc.shelfAddedAt ?: now))
                                 }
-                                val dst = imageStore.pageFile(newName)
-                                if (!imageStore.copyFile(src, dst)) throw IOException("原图写入失败 $newName")
-                                movedPageFiles.add(newName)
-                                val bounds = imageStore.readBounds(dst)
-                                if (!imageStore.generateThumb(dst, imageStore.thumbFile(newName))) {
-                                    throw IOException("图片已损坏，无法生成缩略图：$newName")
-                                }
-                                pageDao.insert(
-                                    PageEntity(
-                                        chapterId = chId,
-                                        fileName = newName,
-                                        originalName = bp.originalName,
-                                        width = bounds?.first ?: bp.width,
-                                        height = bounds?.second ?: bp.height,
-                                        sortOrder = pageOrder++,
-                                    )
-                                )
-                                pageCount++
-                            }
-                        }
-                        // 阅读进度：按清单里的章节下标 / 图片下标映射到新 ID，并恢复图内位置
-                        val bp = bc.progress
-                        if (bp != null) {
-                            val chId = chapterIds.getOrNull(bp.chapterIndex)
-                            if (chId != null) {
-                                val pages = pageDao.getActive(chId)
-                                val page = pages.getOrNull(bp.pageIndex)
-                                if (page != null) {
-                                    progressDao.upsert(
-                                        ProgressEntity(
+                                val chapterIds = ArrayList<Long>()
+                                val pageIdLists = ArrayList<List<Long>>()
+                                pc.chapters.forEachIndexed { ci, ch ->
+                                    val customCover = if (ch.coverMode == ChapterCoverMode.CUSTOM) ch.newCover else null
+                                    val chapterId = chapterDao.insert(
+                                        ChapterEntity(
                                             comicId = comicId,
-                                            chapterId = chId,
-                                            pageId = page.id,
-                                            pageIndexHint = bp.pageIndex,
-                                            pageOffsetRatio = bp.pageOffsetRatio.coerceIn(0f, 1f),
-                                            updatedAt = if (bp.updatedAt > 0) bp.updatedAt else now,
+                                            title = ch.title,
+                                            sortOrder = ci,
+                                            createdAt = ch.createdAt,
+                                            updatedAt = ch.createdAt,
+                                            chapterCoverMode = ch.coverMode,
+                                            chapterCoverFileName = customCover,
                                         )
                                     )
+                                    chapterIds.add(chapterId)
+                                    val ids = ArrayList<Long>()
+                                    for (pg in ch.pages) {
+                                        ids.add(pageDao.insert(pg.copy(id = 0, chapterId = chapterId)))
+                                    }
+                                    pageIdLists.add(ids)
+                                    restoredChapters++
+                                    restoredPages += ch.pages.size
+                                    if (ch.readState != ReadState.UNREAD) {
+                                        readStateDao.upsert(
+                                            ChapterReadStateEntity(
+                                                chapterId = chapterId,
+                                                comicId = comicId,
+                                                state = if (ch.readState == ReadState.READ) ReadState.READ else ReadState.READING,
+                                                updatedAt = now,
+                                            )
+                                        )
+                                    }
+                                }
+                                val pr = pc.progress
+                                if (pr != null && pr.chapterIndex in chapterIds.indices) {
+                                    val pids = pageIdLists[pr.chapterIndex]
+                                    if (pids.isNotEmpty()) {
+                                        val pi = pr.pageIndex.coerceIn(0, pids.lastIndex)
+                                        progressDao.upsert(
+                                            ProgressEntity(
+                                                comicId = comicId,
+                                                chapterId = chapterIds[pr.chapterIndex],
+                                                pageId = pids[pi],
+                                                pageIndexHint = pi,
+                                                pageOffsetRatio = pr.pageOffsetRatio.coerceIn(0f, 1f),
+                                                chapterPercent = pr.chapterPercent?.coerceIn(0f, 1f),
+                                                updatedAt = pr.updatedAt.takeIf { it > 0 } ?: now,
+                                            )
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                } catch (e: Throwable) {
+                    createdFiles.forEach { runCatching { if (it.exists()) it.delete() } }
+                    throw BackupException("恢复失败：写入书库数据时出错（${e.message ?: "未知错误"}），已回滚，书库没有改动")
                 }
-            } catch (e: Exception) {
-                // 事务已回滚数据库，清理已经复制进来的文件，确保不破坏原有书架
-                movedPageFiles.forEach { imageStore.deletePageFiles(it) }
-                movedCovers.forEach { runCatching { it.delete() } }
-                return@withContext BackupResult(false, "恢复失败，已保留原有数据（${e.message ?: "未知错误"}）")
+                return RestoreResult(
+                    restoredComics = pending.size,
+                    restoredChapters = restoredChapters,
+                    restoredPages = restoredPages,
+                    skippedIdentical = skippedIdentical,
+                    skippedConflicts = skippedConflicts,
+                    renamedCopies = renamed,
+                    notes = notes,
+                )
+            } catch (e: Throwable) {
+                createdFiles.forEach { runCatching { if (it.exists()) it.delete() } }
+                throw if (e is BackupException) e else BackupException("恢复失败：${e.message ?: "未知错误"}（已回滚，书库没有改动）")
             }
-            BackupResult(
-                success = true,
-                message = "恢复完成：$comicCount 本漫画 · $chapterCount 话 · $pageCount 张图片",
-                comics = comicCount,
-                chapters = chapterCount,
-                pages = pageCount,
-            )
-        } catch (e: Exception) {
-            BackupResult(false, "恢复失败：文件已损坏或不是有效的备份（${e.message ?: "未知错误"}）")
-        } finally {
-            runCatching { tmp.deleteRecursively() }
+        }
+    }
+
+    private data class PreparedChapter(
+        val title: String,
+        val createdAt: Long,
+        val readState: Int,
+        val coverMode: Int,
+        val newCover: String?,
+        val pages: List<PageEntity>,
+    )
+
+    private data class PreparedComic(
+        val title: String,
+        val description: String,
+        val createdAt: Long,
+        val inShelf: Boolean,
+        val shelfAddedAt: Long?,
+        val newCover: String?,
+        val newDetail: String?,
+        val chapters: List<PreparedChapter>,
+        val progress: BackupProgress?,
+    )
+
+    private fun backupSignatureOf(z: ZipFile, c: BackupComic): List<Pair<String, String>> {
+        val digests = HashMap<String, String>()
+        fun zipDigest(name: String): String = digests.getOrPut(name) {
+            val md = MessageDigest.getInstance("SHA-256")
+            z.getInputStream(z.getEntry(BackupManifest.FILES_PREFIX + name)!!).use { i ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = i.read(buf)
+                    if (n <= 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        }
+        return c.chapters.map { ch ->
+            ch.title to chapterDigestOf(ch.pages.map { zipDigest(it.fileName) })
+        }
+    }
+
+    private fun chapterDigestOf(pageDigests: List<String>): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        for (p in pageDigests) {
+            md.update(p.toByteArray(Charsets.UTF_8))
+            md.update('\n'.code.toByte())
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** 同名作品另存副本时生成不冲突的新书名："标题（副本）"、"标题（副本 2）"… */
+    private fun uniqueTitle(title: String): String {
+        val existingTitles = kotlinx.coroutines.runBlocking { comicDao.getAllActive().map { it.title } }.toSet()
+        var candidate = "$title（副本）"
+        var n = 2
+        while (candidate in existingTitles) {
+            candidate = "$title（副本 $n）"
+            n++
+        }
+        return candidate
+    }
+
+    private fun readStateOf(state: Int?): Int = when (state) {
+        ReadState.READING -> ReadState.READING
+        ReadState.READ -> ReadState.READ
+        else -> ReadState.UNREAD
+    }
+
+    companion object {
+        /** 写文件 / 恢复前额外预留的安全余量 */
+        const val SAFETY_MARGIN_BYTES = 16L * 1024 * 1024
+
+        fun formatBytes(bytes: Long): String = when {
+            bytes >= 1024L * 1024 * 1024 -> String.format("%.2f GB", bytes / 1024.0 / 1024 / 1024)
+            bytes >= 1024L * 1024 -> String.format("%.1f MB", bytes / 1024.0 / 1024)
+            bytes >= 1024 -> String.format("%.0f KB", bytes / 1024.0)
+            else -> "$bytes B"
         }
     }
 }
