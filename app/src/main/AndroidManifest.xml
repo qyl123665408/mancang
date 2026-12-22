@@ -2,10 +2,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!--
-        漫藏 3.0：
-        - INTERNET 权限只用于「检查软件更新」时访问 GitHub Releases 的公开只读接口
-          （手动检查，或用户在设置中开启的每 24 小时一次的自动检查）。
-        - 不上传任何私人漫画、图片或阅读数据；断网时阅读、编辑、备份等全部功能照常可用。
+        漫藏 3.1：
+        - INTERNET 权限只用于「检查软件更新」的只读请求：
+          1) 主渠道：GitHub Pages 静态版本清单 https://qyl123665408.github.io/mancang/version.json；
+          2) 备用渠道（主渠道失败/不可用/冲突时才查询）：GitHub Releases 公开只读接口
+             https://api.github.com/repos/qyl123665408/mancang/releases/latest。
+          手动检查仅在用户点击时发起；自动检查默认关闭，开启后启动时按至少 24 小时间隔检查，不做后台循环重试。
+        - 不跟随重定向、不申请安装权限、不静默更新、不内置任何令牌；下载由系统浏览器打开官方发布页后手动进行。
+        - 不上传任何私人漫画、图片或阅读数据；断网时阅读、编辑、导入、备份等全部功能照常可用。
         - 图片与备份文件通过系统照片/文件选择器、系统分享或专用接口提供，不需要读取整个相册的权限。
     -->
     <uses-permission android:name="android.permission.INTERNET" />

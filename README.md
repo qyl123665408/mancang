@@ -1,8 +1,8 @@
 # 漫藏（Mancang）
 
-一款**本地优先**的 Android 离线漫画书架与阅读器：把本机图片整理成「漫画 → 章节 → 图片」，在书架里分类阅读，支持文件夹 / ZIP / CBZ 批量导入与追加、**系统分享 / 打开方式 / 专用接口 V1 从其他应用导入一话**、应用内末尾或中间插入新话（章节序号可选、纯数字、按位置限定范围、同书唯一、手动改号）、章节自定义封面、阅读位置精确恢复与百分比进度、阅读状态、长图阅读、备份恢复、读者/作者双模式。所有漫画、图片、进度都保存在应用私有目录，不联网也能完整使用；唯一的联网行为是「检查更新」访问 GitHub Releases 公开接口。
+一款**本地优先**的 Android 离线漫画书架与阅读器：把本机图片整理成「漫画 → 章节 → 图片」，在书架里分类阅读，支持文件夹 / ZIP / CBZ 批量导入与追加、**系统分享 / 打开方式 / 专用接口 V1 从其他应用导入一话**、应用内末尾或中间插入新话（章节序号可选、纯数字、按位置限定范围、同书唯一、手动改号）、章节自定义封面、阅读位置精确恢复与百分比进度、阅读状态、**话内相邻图片 0 px 无缝的条漫阅读**、备份恢复、读者/作者双模式。所有漫画、图片、进度都保存在应用私有目录，不联网也能完整使用；唯一的联网行为是「检查更新」——优先读取 GitHub Pages 上的静态版本清单，主渠道不可用或内容异常时才回退到 GitHub Releases 公开接口，下载由系统浏览器打开官方发布页后手动确认安装。
 
-> 当前版本 **v3.0.0**（versionCode 6）· 包名 `com.mancang.shelf` · 与 v1.0.0 / v2.0.x / v2.1.x 使用同一签名证书，可直接覆盖升级；数据库版本不变（仍为 Room 3），备份格式不变（schema 3），原有书库、书架、封面、阅读状态与进度全部保留。
+> 当前版本 **v3.1.0**（versionCode 7）· 包名 `com.mancang.shelf` · 与 v1.0.0 / v2.0.x / v2.1.x / v3.0.0 使用同一签名证书，可直接覆盖升级；数据库版本不变（仍为 Room 3），备份格式不变（schema 3），原有书库、书架、封面、阅读状态与进度全部保留。
 
 ---
 
@@ -10,7 +10,8 @@
 
 | 版本 | 文件 | 大小 | SHA-256 |
 |---|---|---|---|
-| **v3.0.0（最新）** | [`release/mancang-v3.0.0.apk`](release/mancang-v3.0.0.apk) | 2,357,002 字节 | `98cc4d5fa233a9c810c96043977286c17d8835bce4ac110cb7b9259ac30db88e` |
+| **v3.1.0（最新）** | [`release/mancang-v3.1.0.apk`](release/mancang-v3.1.0.apk) | 2,386,386 字节 | `ddfc72e1aedcd825119b82c2b4ac3fbffcbe8ade06fdbd381def74a6eb5223d4` |
+| v3.0.0 | [`release/mancang-v3.0.0.apk`](release/mancang-v3.0.0.apk) | 2,357,002 字节 | `98cc4d5fa233a9c810c96043977286c17d8835bce4ac110cb7b9259ac30db88e` |
 | v2.1.1 | [`release/mancang-v2.1.1.apk`](release/mancang-v2.1.1.apk) | 2,265,194 字节 | `028441afa67257786a5aae9f75a38673e469898ef0630826c13f9af0c4dd560a` |
 | v2.0.1 | [`release/mancang-v2.0.1.apk`](release/mancang-v2.0.1.apk) | 2,106,106 字节 | `0505ca44f71f13ffed79b9c92587539cde18c8d8a5ee855febb0e42877a5114c` |
 | v2.0.0 | [`release/mancang-v2.0.0.apk`](release/mancang-v2.0.0.apk) | 2,106,030 字节 | `4d836e58227bb288e7261d5bd021b84dd44bc21b42c8dfccbaf08b29f5c9dd19` |
@@ -19,7 +20,46 @@
 - 校验文件：[`release/SHA256SUMS.txt`](release/SHA256SUMS.txt)（`sha256sum -c SHA256SUMS.txt`）。
 - 每个正式版本也会发布在 GitHub Releases 页面（附 APK 与 `SHA256SUMS.txt`）。
 - 系统要求：Android 8.0（API 26）及以上；已在 Android 16（API 36）平板联想 TB321FU 上实测。
-- 签名证书 SHA-256 指纹：`603992deaa338b9583c5cfcf4481d075206601c264af8203bcd87aadcd6ff90b`（v1、v2、v2.1、v3.0 相同）。
+- 签名证书 SHA-256 指纹：`603992deaa338b9583c5cfcf4481d075206601c264af8203bcd87aadcd6ff90b`（v1、v2、v2.1、v3.0、v3.1 相同）。
+
+---
+
+## v3.1.0 更新内容（检查更新双渠道与话内 0 px 无缝阅读，按 `ProjectPlan/projectplan3.1.txt` 落地）
+
+**检查更新：GitHub Pages 静态版本清单为主、GitHub Releases API 为备**
+- 主渠道 `https://qyl123665408.github.io/mancang/version.json`（静态文件，不消耗 GitHub REST API 匿名额度）；主渠道超时 / 解析异常 / 404 / 受限 / 版本冲突或明显落后时，才尝试一次备用渠道 `https://api.github.com/repos/qyl123665408/mancang/releases/latest`。主渠道成功时 API 请求数为 0；每轮每渠道最多一次，不同时请求、不查询 `/rate_limit`、无后台循环重试。
+- 单次检查总预算 10 秒：主渠道最多 4 秒，备用最多 6 秒且只使用剩余预算；离开页面后后台继续，点「取消本次检查」会断开当前连接并阻止后续备用请求，迟到响应旧世代不会覆盖新状态。启动、设置页开关与手动点击共用一个检查任务；手动点击 30 秒防抖（复用当前状态），自动检查默认关闭、开启后按最近一次**实际网络请求**至少间隔 24 小时；仅真正发请求才记录「最近尝试」，同一轮两次请求只记一笔。
+- 严格数据校验：`version.json` 要求 `schemaVersion=1`、`packageName=com.mancang.shelf`、`channel=stable`、严格 `X.Y.Z` 无前导零的 `versionName`、`tag=v<versionName>`、正整数 `versionCode`、ISO 8601 `publishedAt`，`notes` 截断至 2000 字；主渠道 64 KiB、API 1 MiB 响应上限，超限 / 截断 / HTML 登录页 / 缺字段按数据异常处理。备用 API 排除草稿、预发布与非正式标签，并要求同一次响应存在非空附件 `mancang-v<versionName>.apk`，否则提示「正式安装包暂不可用」。
+- 版本比较：备用渠道把版本名按整数逐段比较（`3.10.0 > 3.9.0`），主渠道同时比较 `versionCode` 与版本名；同名不同号、同号不同名、方向矛盾判为发布信息不一致并转备用；备用返回同一冲突标签时提示人工核对发布页，不绕过冲突。主渠道低于本机或较新缓存时用 API 核对：单份可信但落后显示「版本信息可能尚未同步」且不覆盖较新缓存；两渠道都返回同一较低版本时接受公共版本、停止推荐旧高缓存且不提示降级（低于本机提示已安装版本高于公开版本）。
+- 缓存与 304：有效结果与成功时间在同一次 `SharedPreferences.Editor` 提交；主渠道验证标记（ETag / Last-Modified）与对应的已校验内容一起保存，只有同渠道、同 URL、本次带验证标记且内容有效时才复用 304；无对应内容的 304 视为未取得数据。旧版缓存可读取并在恢复时重新校验版本与重建固定链接，但旧缓存无验证标记，不参与 304；失败、取消、404、格式错误、冲突均不改写最近成功时间与缓存。
+- 限流与错误分类：API `403/429 + X-RateLimit-Remaining: 0` 为主要额度用尽，取 `X-RateLimit-Reset`（UTC 纪元秒）与有效 `Retry-After` 较晚者，并结合响应的 `Date` 校正设备时钟偏差；带明确 secondary / rate limit exceeded 证据的 403 按确认限流遵守 `Retry-After`；任意渠道 429 只暂停该渠道且不误称为 GitHub API 每小时额度耗尽；普通 403 显示「访问被拒绝」、不编造恢复时间但遵守有效 `Retry-After`；Pages 404 为版本清单不可用、API 404 为未取得正式发布信息（不写成功时间）；超时 / 网络 / 证书安全连接失败 / 5xx / 解析 / 超限分别记录。确认限流但无有效恢复时间时本地退避 1 → 2 → 4 → 8 → 16 → 30 分钟封顶，仅在下次允许时尝试，不创建自动重试任务。
+- 分渠道限制持久化：各渠道的「下次可请求时间 / 连续限流次数」分开保存、重启仍生效；等待期跳过该渠道并发起另一个，两渠道都在等待期时整轮 0 请求并显示最早可重试时间（如「备用接口预计今天 14:23 后可重试」）；成功访问某渠道只清除该渠道限制（API 成功恰好用尽最后额度时先处理成功再记录重置时间；主渠道后续成功不清除 API 未到期的等待）。
+- 所有网络请求只允许预设 HTTPS 地址，禁用自动重定向并拒绝跨域 / 降级跳转；响应体按上限读取并严格 UTF-8 解码；界面只打开固定官方发布页或由校验通过的稳定 tag 构造的 `https://github.com/qyl123665408/mancang/releases/tag/v...`，不直接使用响应里的 `html_url`。
+
+**「关于与更新」与「我的」**
+- 暖橙界面重排：应用信息、自动检查开关（默认关，开启立即走同一 24 小时判断）、检查 / 取消按钮（文案随状态与记录显示「立即检查更新 / 重新检查 / 取消本次检查」）、始终保留「打开官方发布页」；支持 Idle / Checking / UpToDate / Available / Failed 状态，旧缓存明确标注「上次检查结果 / 上次成功检查」，失败时同时显示原因与上次有效版本（与新版本比较）。
+- 「查看原因 ▾」可展开：最近尝试、最近成功、主渠道与备用渠道各自失败类别 / 状态码 / 是否跳过等待 / 预计可重试时间、两个固定地址、结果来源；不展示响应正文。
+- 失败标题区分「暂时无法确认最新版本」（无可用结果）与「本次检查未成功」（有旧结果）；普通 403、429、Pages 404、API 404、缺 APK、冲突、超时 / 网络 / 安全连接 / 服务异常等均有对应中文说明；「忽略此版本 / 取消忽略」只影响「我的」提示，手动检查仍可看到该版本。
+- 「我的」页实时同步：Available 且未忽略时显示新版本提醒（来自缓存时写「上次发现新版本 vX」）；检查失败且缓存版本高于本机时显示灰色「上次发现新版本 vX · 本次检查未成功，上次成功检查 …」；「关于与更新」副标题随检查状态与时间更新。
+- 隐私说明与 Manifest 注释同步为「正常优先读取 GitHub Pages 静态版本清单，异常时才访问 GitHub Releases 公开接口；不带漫画、图片、作者信息、阅读记录或设备唯一标识，不上传私人数据；下载由系统浏览器打开发布页手动确认」；应用仍只有 `INTERNET` 一个权限，不申请安装权限、不静默更新、不内置令牌。
+
+**话内图片 0 px 无缝阅读**
+- 移除 `ui/ReaderScreen.kt` 每张图最后一段后面的 4dp `Spacer` 与中间 `Column`，正文直接渲染每个图片项；相邻图片上下紧接，新增间距固定 0 dp、布局空隙 0 px（普通图之间、普通图与超长图之间、两张超长图之间均不加边距 / 分隔线 / 背景条），话末「本话阅读结束」卡片仍在最后一张图之后并手动切换章节。
+- 超长图最后一个分区的 `bottomFraction` 改为 `(tileIndex + 1) / tileCount`，与下一分区 `topFraction` 同源，共用同一像素边界；不重叠、不拉伸、不裁画面。
+- 阅读背景纯黑 / 深灰 / 暖白保留，显示在图片未覆盖的区域；原图自带白边、透明边缘与作者留白按原图显示，不自动裁剪或改写；进度百分比、滑块、精确位置恢复、加载失败原位重试与已读判定逻辑不变。
+
+**版本清单发布流程（GitHub Pages）**
+- `.github/scripts/generate_version.py`（仅 Python 标准库）：`fetch-latest` 读取 latest 正式 Release；`build` 校验 latest 非 draft / prerelease、存在 `mancang-v<versionName>.apk` 与 `SHA256SUMS.txt`、附件名与 tag / 版本名一致、SHA256SUMS 唯一匹配且与实际 APK 哈希一致，直接解析 APK 二进制 AXML 清单核对包名 `com.mancang.shelf`、`versionName`、正整数 `versionCode`，并用 `--cert-sha256` 比对 APK 签名证书指纹；输出目录清空后只生成 `version.json`（单行 UTF-8，`schemaVersion/packageName/channel/versionName/versionCode/tag/publishedAt/notes`，notes ≤ 2000）与站点入口 `index.html`，校验输出恰好两个文件；`verify-latest` 用于部署前再次确认 latest 未被更高版本取代。
+- `.github/workflows/publish-version.yml`：监听 `release: published` 与手动 `workflow_dispatch`，排除草稿 / 预发布；下载最新正式附件、用 apksigner 核对唯一签名者指纹后生成清单；`concurrency` 串行部署；deploy 前再次 `verify-latest`，若已有更高正式版则跳过旧任务部署，防止旧清单覆盖新版本；Pages 仅发布 `dist/` 的 `index.html` 与 `version.json`，不包含源码、密钥或 APK（APK 仍由 Releases 提供）。
+- `site/index.html`：无外部资源的暖橙静态介绍页，列出主要功能、官方发布页 / 版本清单 / 仓库链接与隐私说明。
+- 旧版升级路径保留：v3.1.0 同时发布正式签名 APK、`SHA256SUMS.txt` 与升级说明；v3.0.0 及更早版本仍可通过原 GitHub Releases 接口或直接打开官方发布页下载覆盖安装，无需卸载或清数据。
+
+**测试与真机验证（如实区分）**
+- JVM 单元测试 14 个测试类 / **128 个用例全部通过**：`UpdateErrorClassifierTest` 按新契约重写（9 个），`VersionCompareTest` 扩展至 8 个，新增 `UpdateProtocolTest`（10 个）、`UpdateEngineTest`（36 个，使用 FakeTransport / FakeStorage / 可控时钟覆盖 U01–U14、U17 的渠道选择、冲突、限流等待、304、缓存、预算与取消状态等）、`UpdateCheckCoordinatorTest`（5 个，真实 IO + Latch 覆盖并发防重、防抖、取消断连、旧响应不覆盖、自动 24 小时与忽略）；`ReaderLayoutTest` 9 个继续覆盖长图分区首尾相接与位置 / 进度往返。
+- 最终 Release APK：`release/mancang-v3.1.0.apk`，2,386,386 字节，SHA-256 `ddfc72e1aedcd825119b82c2b4ac3fbffcbe8ade06fdbd381def74a6eb5223d4`；`release/SHA256SUMS.txt` 7 行；`apksigner` 验证签名证书指纹与旧版一致。
+- 平板真机（联想 TB321FU / Android 16 / 1600×2560）已验证：v3.0.0（versionCode 6）→ v3.1.0（versionCode 7）`adb install -r` 同签名覆盖升级成功，首页 4 本漫画、阅读记录、个人设置与旧偏好保留；「我的 → 关于与更新」显示版本 v3.1.0、自动检查默认关、动态「重新检查」按钮与 Idle 文案、双渠道隐私说明、官方发布页入口；离线 / 平板当前网络 SSL 失败时点击检查：日志按序请求 `qyl123665408.github.io/mancang/version.json`（约 4.04 s 超时）→ `api.github.com/.../releases/latest`（约 5 s 后 SSL 失败），最终显示「暂时无法确认最新版本 / 版本清单请求超时，备用接口安全连接失败。」，不写成功时间与缓存，最近尝试时间更新，证明 4 s / 6 s 预算、主备切换与真实失败组合提示。
+- 话内无缝真机验证：StarSea 第2话（2 张 800×1200 测试图，原图首行 alpha=128、上/下为浅绿背景）滚动至交界处，隐藏工具栏后截取 1600×2560 原始画面逐行分析：第 1 张显示高度 2400 px（等比铺满屏宽 1600），第 2 张顶边位于 y=1244，交界处直接由第 1 张底行浅绿背景 (23,184,144) 过渡到第 2 张原图首行半透明混合 (12,92,72)，第 2 张内部深绿面板边框出现在 y=1323–1327（= 第 2 张顶边 + 80 px，与原图第 40 行 × 2 倍缩放一致）；原 4dp 缝会额外插入约 8 px 背景条，实际测量不存在，证明正文图片 0 px 无缝且保留原图自带透明边。样图截图见 `E:\\AndroidBuild\\dl\\shots\\v31_seam_raw.png`（本地验收材料，不入库）。
+- 真机在线成功路径（v3.1.0 上线后通过代理访问真实 GitHub Pages / Releases）与 Pages / Release 发布核对结果见下方「v3.1.0 发布与真机在线验收」；未真机覆盖的场景（如旋转、Available 新版本提示在 v3.1.0 真机、连续多轮限流倒计时、越权证书等）以单测 / 状态机测试为准，详见《代码说明与功能文档》第 13 章。
 
 ---
 
@@ -95,7 +135,7 @@
 - 详情页章节目录、编辑页「预览详情页（草稿）」、导入预览共用同一套封面规则（`ui/Common.kt` `chapterCoverFor`）。
 
 **长图阅读百分比与已读**
-- 阅读进度统一按图片**实际显示高度**累计（不含页间缝隙与话末卡片）：`百分比 = 已滚动正文距离 / max(0, 正文总高度 − 阅读视窗高度)`，限制在 0%–100%；正文不足一屏时内容成功显示后直接记为读完。
+- 阅读进度统一按图片**实际显示高度**累计（不含话末卡片；v3.1.0 起正文相邻图片之间已无额外缝隙）：`百分比 = 已滚动正文距离 / max(0, 正文总高度 − 阅读视窗高度)`，限制在 0%–100%；正文不足一屏时内容成功显示后直接记为读完。
 - 阅读页顶栏显示「第 N / M 张 · XX%」，底部进度条与拖动滑块使用同一比例（拖动滑块按比例反算目标图片 / 长图分区 / 区内偏移）；离开时保存 `chapterPercent`，「继续阅读」卡片、我的书架、我的页阅读记录与详情进度显示百分比，旧记录没有百分比时回退「第 N / M 张」。
 - 「上一话 / 下一话」与话末按钮按作者顺序查找最近的非空章节，自动跳过空章节；从阅读返回到详情再返回阅读均保持原来的章节排序、搜索与滚动位置。
 
@@ -103,7 +143,7 @@
 - 「备份整个书架」更名为「**备份全部漫画**」：包含全部有效作品（含未加入个人书架的）、书架封面与详情大图、章节封面与封面规则、原图、书架关系、阅读进度（含 `chapterPercent`）与阅读状态；不包含回收站、未保存草稿与孤立文件。导出前检查全部引用文件，写入后重新打开 ZIP 核对条目数与清单，写入失败会清理未完成的输出文件。
 - 恢复前先只读校验并展示「备份版本 / 内容数量 / 预计写入 + 16 MB 安全余量 / 可用空间 / 内容完全相同（默认跳过）/ 同名但内容不同（可选跳过同名或另存副本，不自动覆盖）/ 新增作品」；缺文件、清单声明了自选封面但包内缺失、版本高于 3 时阻止恢复并指出具体作品 / 章节 / 文件，书库不改动。
 - 备份格式升级为 schema 3，**继续兼容 1.0 / 2.0 旧备份**：旧格式把书架封面写在 `covers/` 下，恢复时自动回退读取；旧备份的章节封面按默认「倒数第二张」规则恢复，没有百分比的进度回退显示「第 N / M 张」；自选封面恢复时写入新文件名并更新引用。
-- 更新检查：区分断网 / 超时 / 限流 / 服务异常 / 解析失败 / 其它，分别记录「最近尝试」与「最近成功」时间并缓存最新版本；发现新版本时「我的」顶部显示提示，支持「忽略此版本」；检查可在后台继续或取消，同一时刻只执行一次；失败时仍保留官方发布页入口。
+- 更新检查（v2.1.0 历史行为，v3.1.0 已升级为 Pages 主渠道 + API 备用渠道，见上）：区分断网 / 超时 / 限流 / 服务异常 / 解析失败 / 其它，分别记录「最近尝试」与「最近成功」时间并缓存最新版本；发现新版本时「我的」顶部显示提示，支持「忽略此版本」；检查可在后台继续或取消，同一时刻只执行一次；失败时仍保留官方发布页入口。
 
 **保存保护、页面状态与其它**
 - 图片管理页保存保护：区分「正在导入 / 正在保存 / 保存失败」；提交期间禁用重复保存、返回放弃、拖动、替换、删除与预览跳转，并拦截系统返回键；保存前固定本次标题、顺序、图片与删除清单，在单个事务中写入，失败保留原稿与草稿并显示可重试 / 放弃的失败横幅，成功后才清理失去引用的旧文件。
@@ -158,13 +198,13 @@
 - **阅读状态**：打开章节标「阅读中」，读到最后一页或滚到底且最后一页可见时自动标「已读」。
 - **长图分区解码**：高度超过宽度 2.5 倍的长图按约 1.5 倍宽高的分段用 `BitmapRegionDecoder` 只解码可见区域，分段之间无缝衔接。
 - 按屏幕尺寸加载普通页（不再整张原图解码）；保留 1.0 的双击放大/双指缩放/进度条/目录 Sheet/话末卡片。
-- 页与页之间留 4dp 缝隙，露出「阅读背景色」（纯黑背景下不可见；同一张长图的分区之间无缝）。
+- 页与页之间紧密衔接（v2.0.0–v3.0.0 曾保留 4dp 缝隙以露出阅读背景色；v3.1.0 已移除该间距，正文相邻图片 0px 无缝，阅读背景色在图片未覆盖的区域显示，见 v3.1.0 更新内容）。
 
 **我的 · 阅读设置 · 数据管理 · 关于与更新**
 - 阅读设置：阅读背景（纯黑 / 深灰 / 暖白）、进入阅读页默认全屏、外观主题（跟随系统 / 浅色 / 深色），即时生效并持久化。
 - 数据管理（作者模式，读者模式下显示 🔒 锁定说明）：备份整个书架、从备份恢复、存储统计（原图 / 缩略图 / 封面详情大图 / 合计 / 设备可用空间）、清理孤立文件、回收站（恢复 / 彻底删除 / 清空）。
 - 关于与更新：动态读取版本号、自动检查更新开关（默认关，开启后最多每 24 小时检查一次）、立即检查更新（已是最新 / 发现新版本→打开 GitHub 发布页 / 失败原因提示）、隐私说明、开源致谢。
-- 更新检查只读访问 `api.github.com/repos/qyl123665408/mancang/releases/latest`；8 秒超时；404 视为「还没有正式版本」；403/429 提示限流；应用内不下载、不安装 APK。
+- 更新检查（v2.0.0 历史实现，v3.1.0 已改为双渠道）：当时只读访问 `api.github.com/repos/qyl123665408/mancang/releases/latest`；8 秒超时；404 视为「还没有正式版本」；403/429 一律提示限流；应用内不下载、不安装 APK。
 
 **数据与备份**
 - 数据库升级到 version 2，自动迁移 1→2：现有漫画全部加入书架，原有阅读进度映射为「阅读中」；新增 `shelf_members`、`chapter_read_state` 两张表，`comics` 加 `detailCoverFileName`，`progress` 加 `pageOffsetRatio`。
@@ -191,13 +231,13 @@
 | 导入一话（v3.0） | 系统分享（单图 / 多图 / 单话 ZIP / CBZ）、打开方式、专用接口 `IMPORT_CHAPTER_V1`、应用内详情插入共用确认页：缩略图排序/倒序/恢复/拖动/排除/大图、坏图确认跳过、新建漫画或给已有漫画新增一话（搜索、同名抉择、书架勾选）、末尾/中间插入、章节序号选填纯数字与范围提示、自动默认号/样式继承、手动改号、内容查重、原子提交、成功结果与「查看新增章节 / 返回来源」 |
 | 批量导入（作者） | 从文件夹、ZIP、CBZ 批量建书或追加章节：自动识别章节与封面/详情图/简介、预览确认、查重与同名处理、逐话暂存与断点续传、进度与失败提示 |
 | 章节封面（作者） | 自动倒数第二张 / 自动首张 / 从本话选图裁剪 / 从手机选图裁剪；3:4 预览 + 目录行小样、缩放拖动重置、恢复默认 |
-| 阅读页 | 竖屏连续滚动阅读、双击放大、双指缩放、进度条（「第 N / M 张 · XX%」）、目录跳转、上一话/下一话（自动跳过空章节）、精确恢复、长图分区、自动标已读 |
+| 阅读页 | 竖屏连续滚动、话内相邻图片 0 px 无缝（含普通图与超长图分区）、双击放大、双指缩放、进度条（「第 N / M 张 · XX%」）、目录跳转、上一话/下一话（自动跳过空章节）、精确恢复、长图分区、加载失败原位重试、自动标已读 |
 | 编辑漫画（作者） | 设置书架封面与详情大图、名称、简介；保存前可预览详情页草稿（章节封面规则与详情页一致） |
 | 图片管理（作者） | 批量导入图片、**从 ZIP / CBZ 导入本章**（一话一个包，多文件夹合集会被拒绝并提示去批量追加）、追加/插入/替换/删除/排序（拖动、按文件名自然排序、反转）、设为书架封面、把某张图设为章节封面（保存时裁剪为 3:4）、整话预览；保存期间防重复提交与防返回放弃；保存前不落库，取消自动清理新导入文件 |
-| 我的 | 切换读者/作者模式、发现新版本提示与忽略、进入阅读设置/数据管理/关于与更新、查看阅读记录（显示百分比或第 N / M 张）并继续阅读 |
+| 我的 | 切换读者/作者模式、发现新版本提示与忽略（缓存结果标明「上次发现」）、进入阅读设置/数据管理/关于与更新（副标题同步检查状态与时间）、查看阅读记录（显示百分比或第 N / M 张）并继续阅读 |
 | 阅读设置 | 阅读背景色、默认全屏、外观主题 |
 | 数据管理 | 备份全部漫画 / 从备份恢复（预览校验、跳过或另存副本）、存储统计（后台统计并缓存）、清理孤立文件、回收站入口、未完成导入任务（读者模式锁定） |
-| 关于与更新 | 版本信息、自动/手动检查更新（失败分类、最近尝试/成功时间、忽略版本、取消）、发布页链接、隐私说明、开源致谢 |
+| 关于与更新 | 版本信息、自动/手动双渠道检查更新（GitHub Pages 版本清单主渠道 + Releases API 备用、严格校验、304 缓存、取消、30 秒防抖、分渠道限流等待与退避、精确中文提示、可展开「查看原因」、旧缓存标注、忽略/取消忽略）、始终可用的官方发布页链接、隐私说明、开源致谢 |
 | 回收站 | 已删除漫画/章节/图片保留 30 天：恢复、彻底删除、清空；启动时自动清理过期项；恢复章节时若会造成同书章节序号重复则阻止并提示先修改已有章节序号 |
 
 ---
@@ -207,7 +247,8 @@
 - 数据全部在本机应用私有目录：`databases/mancang.db` + `files/library`（原图）、`files/thumbs`（缩略图）、`files/covers`（书架封面 `cover_*`、详情大图 `detail_*`、自选章节封面 `chapter_*`）、`files/import_jobs`（未完成导入任务的清单与暂存文件，不入备份，清理孤立文件时跳过）、`files/incoming`（v3.0 外部导入暂存会话与 `session.json`，不入备份，取消 / 结束即清理，启动时核验恢复）。
 - 外部文件只通过本次授权读取 `content://` 临时复制到私有暂存，不请求相册全库权限、不长期持有外部授权、不上传任何文件或书库信息。
 - 不申请存储权限（图片通过系统文档选择器导入），不参与系统云备份；除「检查更新」外没有任何联网行为，也不会上传任何漫画或阅读数据。
-- AndroidManifest 只声明 `INTERNET` 一个权限，用于访问 GitHub Releases 公开接口。
+- 「检查更新」只访问两个固定 HTTPS 地址：主渠道 `https://qyl123665408.github.io/mancang/version.json`，主渠道不可用或内容异常时访问备用 `https://api.github.com/repos/qyl123665408/mancang/releases/latest`；请求不携带漫画、图片、作者信息、阅读记录或设备唯一标识，不附带令牌，不自动重试。下载由系统浏览器打开官方发布页完成。
+- AndroidManifest 只声明 `INTERNET` 一个权限，用于访问上述 GitHub Pages 静态清单与 GitHub Releases 公开接口；不申请安装权限、不静默更新。
 
 ## 备份文件（ZIP）格式
 
@@ -223,7 +264,7 @@ files/<文件名>        被引用的原图、书架封面、详情大图与自�
 
 ## 从旧版本升级
 
-直接覆盖安装 `mancang-v3.0.0.apk`（同签名，v1.0.0 / v2.0.0 / v2.0.1 / v2.1.0 / v2.1.1 均可直接覆盖）：从 v1 / v2.0.x 首次启动自动执行 Room 迁移（1→2→3 或 2→3），从 v2.1.x 升级不涉及数据库结构变化；原有漫画、章节、图片、双封面、书架封面、阅读状态、导入任务与进度全部保留；旧章节的封面规则默认为「倒数第二张」（与 v2.0.1 缩略图一致），旧进度下次打开阅读后补齐百分比。v3.0 新增的系统分享接收入口（`ExternalImportActivity`）与打开方式随安装生效；旧书库若已有重复章节号会原样保留并在相关界面标注冲突，不强制改写，但新的插入 / 改号 / 空白话 / 重命名 / 恢复操作不会产生新的重复编号。新增的批量导入、章节封面设置、章节 ZIP 导入与插入一话等入口仅在作者模式下显示。
+直接覆盖安装 `mancang-v3.1.0.apk`（同签名，v1.0.0 / v2.0.0 / v2.0.1 / v2.1.0 / v2.1.1 / v3.0.0 均可直接覆盖）：从 v1 / v2.0.x 首次启动自动执行 Room 迁移（1→2→3 或 2→3），从 v2.1.x / v3.0.0 升级不涉及数据库结构变化；原有漫画、章节、图片、双封面、书架封面、阅读状态、导入任务与进度全部保留；旧章节的封面规则默认为「倒数第二张」（与 v2.0.1 缩略图一致），旧进度下次打开阅读后补齐百分比。v3.0 新增的系统分享接收入口（`ExternalImportActivity`）与打开方式随安装生效；旧书库若已有重复章节号会原样保留并在相关界面标注冲突，不强制改写，但新的插入 / 改号 / 空白话 / 重命名 / 恢复操作不会产生新的重复编号。v3.1.0 读取旧版更新偏好与旧缓存时自动兼容（旧缓存按备用 API 来源读取并重新校验，不参与新主渠道 304；旧限流状态没有则从零开始）；旧版（v3.0.0 及更早）不会主动读取 `version.json`，首次升级请从 GitHub Releases v3.1.0 附件下载覆盖安装，此后按双渠道流程检查。新增的批量导入、章节封面设置、章节 ZIP 导入与插入一话等入口仅在作者模式下显示。
 
 ---
 
@@ -249,8 +290,11 @@ app/src/main/java/com/mancang/shelf/
 │  ├─ ExternalImporter.kt     v3.0 外部单话接收与预检：私有暂存、坏图与格式检查、单话 ZIP/CBZ 布局、会话清单与启动恢复
 │  ├─ ChapterContentDigest.kt v3.0 章节内容摘要（按最终页序的 SHA-256 组合）用于内容与顺序查重
 │  ├─ BackupManager.kt        备份导出/只读校验 inspect/恢复（schema 3，兼容 schema 1/2 与旧 covers/ 目录）；v3.0 恢复前检查同书重复章节号
-│  ├─ UpdateManager.kt        版本比较、GitHub Releases 检查、失败分类 UpdateErrorClassifier、UpdateState 状态机
-│  └─ UserPreferences.kt      SharedPreferences 封装（主题/模式/阅读背景/全屏/自动更新/最近检查结果/忽略版本）
+│  ├─ UpdateModels.kt         v3.1 纯 JVM 更新模型与基础规则：固定端点与超时/大小/防抖常量、严格 X.Y.Z 版本解析比较、缓存/渠道状态/验证标记模型、UpdateState 各状态、HTTP 传输接口与错误异常、重试时间格式化
+│  ├─ UpdateEngine.kt         v3.1 纯 JVM 双渠道引擎：UpdateProtocol（version.json / GitHub latest 解析、缓存重校验与 URL 重建）、UpdateRetryPolicy（Retry-After / Reset / Date 校时 / 本地退避）、UpdateErrorClassifier（限流与失败分类矩阵）、UpdateEngine.runCheck（主渠道优先、备用切换、冲突/落后/304/等待期/总预算、缓存与成功时间原子写入、恢复旧缓存）
+│  ├─ UpdateCheckCoordinator.kt v3.1 纯 JVM 调度器：并发单任务、30 秒手动防抖、自动 24 小时判断、取消断连与 generation 防旧响应覆盖、忽略/取消忽略、日志摘要
+│  ├─ UpdateManager.kt        Android 薄封装：HttpUpdateTransport（固定 HTTPS、禁重定向、连接/读取超时、响应上限、严格 UTF-8、可断连取消）与 UpdateManager（委托协调器，保留 maybeAutoCheck/checkNow/cancelCheck/ignoreVersion/unignoreVersion/state/currentVersion）
+│  └─ UserPreferences.kt      实现 UpdateStorage：主题/模式/阅读背景/全屏/自动更新/忽略版本，最近尝试与成功时间、有效结果与成功时间同次提交、主备分渠道状态与 ETag/Last-Modified 验证标记、旧缓存兼容读取
 ├─ util/
 │  ├─ ReaderLayout.kt         阅读页布局与进度纯函数：长图分区、初始位置、百分比 readerProgressPoint、滑块反算 readerTargetForPercent、读到末尾判定
 │  ├─ ImportRules.kt          v2.1 导入纯规则：文件分类、章节编号与排序、ZIP 路径安全、嵌套压缩包判断；v2.1.1 新增 `topLevelImageFolders`
@@ -265,9 +309,10 @@ app/src/main/java/com/mancang/shelf/
    ├─ AllComicsScreen.kt      全部漫画（搜索 / 拖动排序 / 「＋ 新建 / 导入」/ 未完成导入横幅）
    ├─ MyShelfScreen.kt        我的书架（继续阅读 / 排序 / 管理移出）
    ├─ DetailScreen.kt         详情页（大图、双按钮、目录、章节封面入口、批量追加菜单可多选 ZIP、单本导出；v3.0 添加话可从图片 / 单话 ZIP 插入、章节菜单在此话前后插入）
-   ├─ ReaderScreen.kt         阅读页（精确恢复 / 长图分区 / 百分比进度 / 空章节跳过 / 背景色）
-   ├─ ProfileScreen.kt        我的（新模式卡片、更新提示、阅读记录）
-   ├─ ReadingSettingsScreen.kt / DataManageScreen.kt / AboutUpdateScreen.kt
+   ├─ ReaderScreen.kt         阅读页（精确恢复 / 长图分区 / 百分比进度 / 空章节跳过 / 背景色；v3.1 移除页间 4dp Spacer，话内图片 0px 无缝，超长图末段 bottomFraction 与下段 topFraction 同源）
+   ├─ ProfileScreen.kt        我的（新模式卡片、实时更新提示与失败旧缓存「上次发现」提示、关于与更新副标题同步、阅读记录）
+   ├─ ReadingSettingsScreen.kt / DataManageScreen.kt
+   ├─ AboutUpdateScreen.kt    v3.1 重写：动态版本、自动检查开关、检查/取消按钮、Idle/Checking/UpToDate/Available/Failed 状态、旧缓存标注、失败原因「查看原因」详情、忽略/取消忽略、官方发布页与受限 openUrl、双渠道隐私说明
    ├─ ImportViewModel.kt + ImportPreviewScreen.kt   v2.1 导入预览、查重、进度与结果页
    ├─ ChapterCoverScreen.kt   v2.1 章节封面设置页（3:4 裁剪预览 + 目录行小样）
    ├─ ComicEditorScreen.kt    编辑/新建漫画 + 详情页草稿预览
@@ -275,9 +320,13 @@ app/src/main/java/com/mancang/shelf/
    ├─ TrashScreen.kt          回收站（恢复 / 彻底删除 / 清空；v3.0 恢复章节编号冲突提示）
    ├─ Common.kt / Widgets.kt  公共弹窗、封面回退、chapterCoverFor（章节封面规则）、progressLabel（百分比文案）、ContinueCard 等
    └─ theme/Theme.kt          Material 3 浅色/深色主题
-app/src/test/java/com/mancang/shelf/   66 个 JVM 单元测试（11 个测试类，见下）
-release/                     APK（v1.0.0 ~ v3.0.0）与 SHA256SUMS.txt
-ProjectPlan/                 计划书（projectplan2.0.txt、projectplan2.1.txt、projectplan3.0.txt）
+app/src/test/java/com/mancang/shelf/   128 个 JVM 单元测试（14 个测试类：UpdateEngineTest 36、UpdateProtocolTest 10、UpdateCheckCoordinatorTest 5、UpdateErrorClassifierTest 9、VersionCompareTest 8、BackupManifestTest 5、ExternalImportContractTest 4、ChapterNamingTest 6、ChapterNumberingTest 10、ImportRulesTest 8、NaturalOrderTest 6、ProgressResolverTest 6、ReaderLayoutTest 9、ReaderProgressTest 6）
+.github/scripts/generate_version.py     v3.1 Pages 版本清单生成/校验脚本（仅标准库：fetch-latest / build / verify-latest，校验 APK 清单与签名指纹、SHA256、附件命名）
+.github/workflows/publish-version.yml   v3.1 Pages 发布工作流（release published / workflow_dispatch、签名校验、串行部署、部署前 verify-latest 防旧任务覆盖）
+site/index.html             v3.1 GitHub Pages 静态介绍页（无外部资源）
+release/                     APK（v1.0.0 ~ v3.1.0）与 SHA256SUMS.txt（7 行）
+ProjectPlan/                 计划书（projectplan2.0.txt、projectplan2.1.txt、projectplan3.0.txt、projectplan3.1.txt）
+docs/icon.png                应用图标原图
 app/src/main/AndroidManifest.xml  仅 INTERNET 权限；MainActivity + v3.0 ExternalImportActivity（SEND / SEND_MULTIPLE / VIEW / IMPORT_CHAPTER_V1，不注册 */*）
 ```
 
@@ -286,7 +335,7 @@ app/src/main/AndroidManifest.xml  仅 INTERNET 权限；MainActivity + v3.0 Exte
 ```powershell
 $env:JAVA_HOME = "<JDK 17 路径>"
 $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools
-# 单元测试（66 个）
+# 单元测试（128 个）
 .\gradlew.bat :app:testDebugUnitTest
 # 签名 Release APK → app/build/outputs/apk/release/app-release.apk
 .\gradlew.bat :app:assembleRelease
@@ -297,9 +346,16 @@ $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools
 
 ## 测试与验证
 
-**JVM 单元测试（66 个，全部通过）**：`BackupManifestTest`(5)、`ExternalImportContractTest`(4)、`UpdateErrorClassifierTest`(2)、`VersionCompareTest`(4)、`ChapterNamingTest`(6)、`ChapterNumberingTest`(10)、`ImportRulesTest`(8)、`NaturalOrderTest`(6)、`ProgressResolverTest`(6)、`ReaderLayoutTest`(9)、`ReaderProgressTest`(6)。
+**JVM 单元测试（128 个，全部通过）**：`BackupManifestTest`(5)、`ExternalImportContractTest`(4)、`UpdateEngineTest`(36)、`UpdateProtocolTest`(10)、`UpdateCheckCoordinatorTest`(5)、`UpdateErrorClassifierTest`(9)、`VersionCompareTest`(8)、`ChapterNamingTest`(6)、`ChapterNumberingTest`(10)、`ImportRulesTest`(8)、`NaturalOrderTest`(6)、`ProgressResolverTest`(6)、`ReaderLayoutTest`(9)、`ReaderProgressTest`(6)。
 
 **真机实测**（联想 TB321FU 平板 `HA2CMD94`，Android 16 / API 36，1600×2560 @400dpi）：
+
+*v3.1.0 双渠道更新与无间隙阅读（2026-12-22，最终 APK `ddfc72e1…` 覆盖安装到平板）*
+- **覆盖升级与数据保留**：`adb install -r release/mancang-v3.1.0.apk` 成功，`versionCode=7 / versionName=3.1.0`，同签名；启动后首页 4 本漫画（Star Under Sky / StarSea / StarSea_ZIP / 家政姐姐）、阅读记录与设置保留。
+- **关于与更新页面**：显示版本 v3.1.0、自动检查默认关闭说明、动态按钮「重新检查」、Idle 文案「点击「重新检查」查看最新正式版本…」、官方发布页入口、双渠道隐私说明与致谢；旧偏好中的「最近尝试」时间保留。
+- **真实失败组合（离线 / 平板网络异常）**：点击检查并清 logcat，日志先 `GET qyl123665408.github.io/mancang/version.json timeout=4000ms conditional=false` 约 4.04 s 超时，随后 `GET api.github.com/.../releases/latest timeout=5959ms conditional=false` 约 5 s 后 SSL 失败；界面显示「暂时无法确认最新版本 / 版本清单请求超时，备用接口安全连接失败。」，未写成功时间或缓存，最近尝试更新，无重复请求。验证主备顺序、4 s / 6 s 时间预算与失败组合文案。
+- **话内 0 px 无缝**：StarSea 第2话（2 张 800×1200 测试图）滚动至交界处并隐藏工具栏，原始 1600×2560 截图逐行像素分析：第 1 张等比显示高度 2400 px，第 2 张顶边在 y=1244；交界处从第 1 张底行浅绿背景 (23,184,144) 直接进入第 2 张原图首行（alpha=128，混合为 (12,92,72)），第 2 张内部面板边框在 y=1323–1327（顶边 + 80 px = 原图第 40 行 × 2），无额外背景条；原 4dp 间距会插入约 8 px 背景条，实际不存在。原图自带边距 / 透明首行保留未被改写。
+- **真机在线成功路径与发布核对**：待下方「v3.1.0 发布与真机在线验收」同步最终实测记录。
 
 *v3.0.0 外部单话导入与章节编号（2026-12-22，最终 APK `98cc4d5f…` 已安装到平板）*
 - **系统分享 / 打开方式**：`ACTION_SEND_MULTIPLE` 发 03、01、02 → 确认页 3 张默认保留发送顺序；「按文件名排序」→ 01/02/03；「倒序」→ 02/01/03；「恢复原序」→ 03/01/02；取消回传 `cancelled`。`ACTION_VIEW` 用 `SingleCBZ.cbz`（mime `application/vnd.comicbook+zip`）→ 识别 1 个压缩包、3 张图、自然排序 01、02、10，可取消。单图 `ACTION_SEND` 新建书 `SkyNew`，手填序号 12 → 预览「第十二话」，成功页实际写入 1 张。

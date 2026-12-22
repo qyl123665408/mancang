@@ -42,14 +42,18 @@ import com.mancang.shelf.data.AppMode
 import com.mancang.shelf.data.HistoryItem
 import com.mancang.shelf.data.ImageStore
 import com.mancang.shelf.data.LibraryRepository
+import com.mancang.shelf.data.UpdateErrorKind
 import com.mancang.shelf.data.UpdateManager
+import com.mancang.shelf.data.UpdateRetryTime
 import com.mancang.shelf.data.UpdateState
 import com.mancang.shelf.data.UserPreferences
+import com.mancang.shelf.data.VersionCompare
 import com.mancang.shelf.util.Format
 
 /**
  * 底部导航第三栏「我的」：阅读记录、作者 / 读者模式、阅读设置、数据管理、关于与更新。
- * 2.1：发现新版本（未忽略）时在顶部显示更新提示；阅读记录显示本话阅读百分比（旧记录回退「第 N / M 张」）。
+ * 3.1：发现新版本（未忽略）显示实时提示；只有失败并保留旧缓存可用时，才以「上次发现」单独提示，不包装成本次成功；
+ * 更新状态与最后有效结果随检查状态和时间同步刷新。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,9 +71,33 @@ fun ProfileScreen(
 ) {
     val history by repo.observeHistory().collectAsStateWithLifecycle(initialValue = emptyList())
     val updateState by updateManager.state.collectAsStateWithLifecycle()
+    val ignoredVersion by prefs.ignoredVersionFlow.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
     val version = remember { UpdateManager.currentVersionName(context) }
-    val available = (updateState as? UpdateState.Available)?.takeIf { !it.ignored }
+    val currentStable = remember(version) { version.trim().removePrefix("v").substringBefore('-').substringBefore('+') }
+    val available = (updateState as? UpdateState.Available)
+        ?.takeIf { !it.ignored && it.latestVersion != ignoredVersion }
+    val failedCached = (updateState as? UpdateState.Failed)?.lastCached
+        ?.takeIf {
+            it.latestVersion != ignoredVersion &&
+                ((VersionCompare.compareStable(it.latestVersion, currentStable) ?: VersionCompare.compare(it.latestVersion, currentStable)) > 0)
+        }
+    val aboutSubtitle = when (val s = updateState) {
+        is UpdateState.Checking -> "漫藏 v$version · 正在检查更新…"
+        is UpdateState.Available -> if (available != null) {
+            "漫藏 v$version · 发现新版本 v${s.latestVersion}，点击查看"
+        } else {
+            "漫藏 v$version · 已忽略 v${s.latestVersion} 的提示"
+        }
+        is UpdateState.UpToDate -> "漫藏 v$version · 当前已是最新版本（${UpdateRetryTime.localDateTime(s.checkedAt)}）"
+        is UpdateState.Failed -> when {
+            s.bothWaiting -> "漫藏 v$version · 暂时无法确认最新版本，点击查看"
+            s.kind == UpdateErrorKind.CANCELED -> "漫藏 v$version · 检查已取消，点击重新检查"
+            s.lastSuccessAt > 0 -> "漫藏 v$version · 上次检查未成功（上次成功 ${UpdateRetryTime.localDateTime(s.lastSuccessAt)}）"
+            else -> "漫藏 v$version · 暂时无法确认最新版本，点击查看"
+        }
+        is UpdateState.Idle -> "漫藏 v$version · 检查软件更新"
+    }
 
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = listStateHolder.firstIndex,
@@ -107,18 +135,48 @@ fun ProfileScreen(
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    "发现新版本 v${available.latestVersion}",
+                                    if (available.fromCache) "上次发现新版本 v${available.latestVersion}"
+                                    else "发现新版本 v${available.latestVersion}",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
                                 Text(
-                                    "当前 v${available.currentVersion} · 点击查看更新说明",
+                                    if (available.fromCache) {
+                                        "当前 v${available.currentVersion} · 上次成功检查 ${UpdateRetryTime.localDateTime(available.checkedAt)} · 点击查看"
+                                    } else {
+                                        "当前 v${available.currentVersion} · 检查于 ${UpdateRetryTime.localDateTime(available.checkedAt)} · 点击查看"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                                 )
                             }
                             Text("查看 ›", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                    }
+                }
+            } else if (failedCached != null) {
+                item(key = "update-cached-hint") {
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenAbout),
+                    ) {
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "上次发现新版本 v${failedCached.latestVersion}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    "当前 v$version · 本次检查未成功，上次成功检查 ${UpdateRetryTime.localDateTime(failedCached.checkedAt)} · 点击查看",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text("查看 ›", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -148,12 +206,7 @@ fun ProfileScreen(
             item(key = "entry-about") {
                 ListItem(
                     headlineContent = { Text("关于与更新") },
-                    supportingContent = {
-                        Text(
-                            if (available != null) "漫藏 v$version · 发现新版本 v${available.latestVersion}，点击查看"
-                            else "漫藏 v$version · 检查软件更新"
-                        )
-                    },
+                    supportingContent = { Text(aboutSubtitle) },
                     modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpenAbout),
                 )
             }

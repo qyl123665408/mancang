@@ -1,0 +1,146 @@
+name: Publish version manifest
+
+# 发布正式版 APK 与 SHA256SUMS.txt 后，自动从仓库 latest 正式 Release 生成 GitHub Pages 静态版本清单；
+# 也支持在 Actions 页面手动重跑（重跑同样重新读取 latest，不会用旧任务覆盖更高版本）。
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # 排除 draft / prerelease；手动触发不受事件字段限制
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.release.prerelease == false && github.event.release.draft == false) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Resolve latest formal release and download APK + SHA256SUMS
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          TAG="$(python3 .github/scripts/generate_version.py fetch-latest --repo "${{ github.repository }}" --token-env GITHUB_TOKEN --out work/latest.json)"
+          if [ -z "$TAG" ]; then
+            echo "::error::未能取得最新正式版本标签"
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          APK_NAME="mancang-v${VERSION}.apk"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "APK_NAME=$APK_NAME" >> "$GITHUB_ENV"
+          BASE_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}"
+          curl -fL --retry 3 --retry-delay 2 --connect-timeout 20 -o "work/${APK_NAME}" "${BASE_URL}/${APK_NAME}"
+          curl -fL --retry 3 --retry-delay 2 --connect-timeout 20 -o work/SHA256SUMS.txt "${BASE_URL}/SHA256SUMS.txt"
+          ls -l work
+
+      - name: Verify APK signature and extract signer certificate digest
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          APKSIGNER="$(command -v apksigner || true)"
+          if [ -z "$APKSIGNER" ]; then
+            APKSIGNER="$(find "$SDK_ROOT" -path '*/build-tools/*/apksigner' -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$APKSIGNER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+            if [ -n "$SDKMANAGER" ]; then
+              yes | "$SDKMANAGER" "build-tools;34.0.0" >/dev/null 2>&1 || true
+            fi
+            APKSIGNER="$(find "$SDK_ROOT" -path '*/build-tools/*/apksigner' -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::找不到 apksigner，无法校验 APK 签名"
+            exit 1
+          fi
+          echo "使用 apksigner：$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "work/${APK_NAME}" | tee work/apksigner.txt
+          SIGNERS="$(grep -c '^Signer #[0-9]' work/apksigner.txt || true)"
+          if [ "$SIGNERS" != "1" ]; then
+            echo "::error::APK 签名者数量异常：$SIGNERS"
+            exit 1
+          fi
+          CERT="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' work/apksigner.txt | head -n 1 | tr 'A-F' 'a-f' | tr -d '[:space:]')"
+          if [ -z "$CERT" ]; then
+            echo "::error::未能读取签名证书 SHA-256 摘要"
+            exit 1
+          fi
+          echo "签名证书 SHA-256：$CERT"
+          echo "CERT_SHA256=$CERT" >> "$GITHUB_ENV"
+
+      - name: Generate version.json and static Pages directory
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/generate_version.py build \
+            --release-json work/latest.json \
+            --apk "work/${APK_NAME}" \
+            --sums work/SHA256SUMS.txt \
+            --cert-sha256 "${CERT_SHA256}" \
+            --require-cert \
+            --site-dir site \
+            --out-dir dist
+          ls -la dist
+          cat dist/version.json
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact (only index.html + version.json)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Download Pages artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: dist
+
+      - name: Verify artifact still matches latest formal release
+        id: freshness
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SAME="$(python3 .github/scripts/generate_version.py verify-latest --repo "${{ github.repository }}" --token-env GITHUB_TOKEN --manifest dist/version.json)"
+          echo "same=$SAME" >> "$GITHUB_OUTPUT"
+          if [ "$SAME" != "true" ]; then
+            echo "::notice::latest 正式版本已变化，本任务产物不是最新，跳过部署以保留新清单"
+          else
+            cat dist/version.json
+          fi
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        if: steps.freshness.outputs.same == 'true'
+        uses: actions/deploy-pages@v4

@@ -211,8 +211,8 @@ fun ManCangRoot(
         }
     }
 
-    // 启动时自动清理回收站里超过 30 天的内容；开启了自动检查更新时按 24 小时间隔检查一次；
-    // 发现未完成的导入任务时提示「继续 / 丢弃」
+    // 启动时自动清理回收站里超过 30 天的内容；发现未完成的导入任务时提示「继续 / 丢弃」。
+    // 3.1：自动检查更新只保留 MancangApp.onCreate 一处启动触发，这里不再重复调用。
     LaunchedEffect(Unit) {
         // 3.0：启动恢复上次未完成的外部导入暂存（跳过当前进程内正在预览的会话）
         val rec = withContext(Dispatchers.IO) {
@@ -234,7 +234,6 @@ fun ManCangRoot(
             android.widget.Toast.makeText(context.applicationContext, msg, android.widget.Toast.LENGTH_LONG).show()
         }
         withContext(Dispatchers.IO) { runCatching { repo.purgeExpired() } }
-        runCatching { updateManager.maybeAutoCheck() }
         val jobs = withContext(Dispatchers.IO) { runCatching { importer.listPendingJobs() }.getOrElse { emptyList() } }
         if (jobs.isNotEmpty()) {
             pendingJob = jobs.first()

@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.Json
 
 /** 2.0 的两种使用模式：读者（默认）与作者。作者与读者共用同一套漫画数据。 */
 enum class AppMode(val value: Int) {
@@ -22,22 +23,14 @@ enum class AppMode(val value: Int) {
  *  - reader_bg             阅读背景：0 纯黑 / 1 深灰 / 2 暖白
  *  - reader_immersive      进入阅读页时默认隐藏操作栏（全屏）
  *  - update_auto           自动检查更新：默认关闭
- *  - update_last_check     上次检查更新的时间戳（开启自动检查后至少间隔 24 小时）
+ *  - update_last_try       最近一次真正发出更新请求的时间
+ *  - update_last_success   最近一次有效检查成功的时间
+ *  - update_cache_*        最近一次有效版本结果（旧键保留，3.1 增补 versionName/versionCode/source/checkedAt）
+ *  - update_channel_*      主渠道（Pages 清单）与备用渠道（Releases API）各自的 304 验证缓存与限流等待状态
  */
-/** 2.1：最近一次检查更新的结果缓存（成功获取到的最新正式版），用于「我的」提示与离线查看。 */
-data class CachedRelease(
-    val tag: String = "",
-    val name: String = "",
-    val notes: String = "",
-    val url: String = "",
-    val publishedAt: String = "",
-) {
-    val latestVersion: String get() = tag.removePrefix("v").removePrefix("V")
-    val valid: Boolean get() = tag.isNotBlank()
-}
-
-class UserPreferences(context: Context) {
+class UserPreferences(context: Context) : UpdateStorage {
     private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true }
 
     private val _themeMode = MutableStateFlow(prefs.getInt(KEY_THEME_MODE, 0))
     val themeMode: StateFlow<Int> = _themeMode.asStateFlow()
@@ -76,45 +69,124 @@ class UserPreferences(context: Context) {
         _updateAuto.value = value
     }
 
+    /** 兼容旧字段：最近一次检查尝试（实际发出请求）的时间。 */
     var lastUpdateCheckAt: Long
         get() = prefs.getLong(KEY_UPDATE_LAST_TRY, prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L))
         set(value) {
             prefs.edit().putLong(KEY_UPDATE_LAST_TRY, value).putLong(KEY_LAST_UPDATE_CHECK, value).apply()
         }
 
-    /** 2.1：最近一次检查尝试的时间（无论成功失败）。 */
-    var updateLastTryAt: Long
+    override var lastTryAt: Long
         get() = lastUpdateCheckAt
         set(value) { lastUpdateCheckAt = value }
 
-    /** 2.1：最近一次成功检查的时间（0 表示从未成功）。 */
-    var updateLastSuccessAt: Long
+    var updateLastTryAt: Long
+        get() = lastTryAt
+        set(value) { lastTryAt = value }
+
+    override var lastSuccessAt: Long
         get() = prefs.getLong(KEY_UPDATE_LAST_SUCCESS, 0L)
         set(value) { prefs.edit().putLong(KEY_UPDATE_LAST_SUCCESS, value).apply() }
 
-    /** 2.1：缓存的最新正式版（成功检查后写入）。 */
-    fun cachedRelease(): CachedRelease = CachedRelease(
-        tag = prefs.getString(KEY_CACHE_TAG, "") ?: "",
-        name = prefs.getString(KEY_CACHE_NAME, "") ?: "",
-        notes = prefs.getString(KEY_CACHE_NOTES, "") ?: "",
-        url = prefs.getString(KEY_CACHE_URL, "") ?: "",
-        publishedAt = prefs.getString(KEY_CACHE_PUBLISHED, "") ?: "",
-    )
+    var updateLastSuccessAt: Long
+        get() = lastSuccessAt
+        set(value) { lastSuccessAt = value }
 
+    /** 2.1 兼容方法：缓存的最新正式版；旧偏好缺少新字段时按旧缓存读取（不借用旧缓存处理新渠道 304）。 */
+    override fun cachedRelease(): CachedRelease {
+        val tag = prefs.getString(KEY_CACHE_TAG, "") ?: ""
+        val versionCode = if (prefs.contains(KEY_CACHE_VERSION_CODE)) {
+            prefs.getInt(KEY_CACHE_VERSION_CODE, -1).takeIf { it > 0 }
+        } else {
+            null
+        }
+        val storedChecked = prefs.getLong(KEY_CACHE_CHECKED_AT, 0L)
+        val versionName = prefs.getString(KEY_CACHE_VERSION_NAME, "") ?: ""
+        return CachedRelease(
+            tag = tag,
+            name = prefs.getString(KEY_CACHE_NAME, "") ?: "",
+            notes = prefs.getString(KEY_CACHE_NOTES, "") ?: "",
+            url = prefs.getString(KEY_CACHE_URL, "") ?: "",
+            publishedAt = prefs.getString(KEY_CACHE_PUBLISHED, "") ?: "",
+            versionName = versionName.ifBlank { tag.removePrefix("v").removePrefix("V") },
+            versionCode = versionCode,
+            source = prefs.getString(KEY_CACHE_SOURCE, "") ?: "",
+            checkedAt = if (storedChecked > 0) storedChecked else lastSuccessAt,
+        )
+    }
+
+    /** 兼容旧调用：只写缓存字段；3.1 的有效路径使用 saveCheckSuccess 把成功时间一并写入。 */
     fun saveCachedRelease(r: CachedRelease) {
-        prefs.edit()
+        val e = prefs.edit()
             .putString(KEY_CACHE_TAG, r.tag)
             .putString(KEY_CACHE_NAME, r.name)
             .putString(KEY_CACHE_NOTES, r.notes)
             .putString(KEY_CACHE_URL, r.url)
             .putString(KEY_CACHE_PUBLISHED, r.publishedAt)
-            .apply()
+            .putString(KEY_CACHE_VERSION_NAME, r.versionName)
+            .putString(KEY_CACHE_SOURCE, r.source)
+            .putLong(KEY_CACHE_CHECKED_AT, r.checkedAt)
+        if (r.versionCode != null) e.putInt(KEY_CACHE_VERSION_CODE, r.versionCode) else e.remove(KEY_CACHE_VERSION_CODE)
+        e.apply()
     }
 
-    /** 2.1：用户选择忽略的新版本号（去掉 v 前缀，如 "2.1.0"）；空串表示没有忽略。 */
-    var updateIgnoredVersion: String
+    /** 有效版本结果与成功时间在同一次 SharedPreferences 提交里写入。 */
+    override fun saveCheckSuccess(release: CachedRelease, at: Long) {
+        val r = release.copy(checkedAt = at)
+        val e = prefs.edit()
+            .putString(KEY_CACHE_TAG, r.tag)
+            .putString(KEY_CACHE_NAME, r.name)
+            .putString(KEY_CACHE_NOTES, r.notes)
+            .putString(KEY_CACHE_URL, r.url)
+            .putString(KEY_CACHE_PUBLISHED, r.publishedAt)
+            .putString(KEY_CACHE_VERSION_NAME, r.versionName)
+            .putString(KEY_CACHE_SOURCE, r.source)
+            .putLong(KEY_CACHE_CHECKED_AT, at)
+            .putLong(KEY_UPDATE_LAST_SUCCESS, at)
+        if (r.versionCode != null) e.putInt(KEY_CACHE_VERSION_CODE, r.versionCode) else e.remove(KEY_CACHE_VERSION_CODE)
+        e.apply()
+    }
+
+    override var ignoredVersion: String
         get() = prefs.getString(KEY_UPDATE_IGNORED, "") ?: ""
-        set(value) { prefs.edit().putString(KEY_UPDATE_IGNORED, value).apply() }
+        set(value) {
+            prefs.edit().putString(KEY_UPDATE_IGNORED, value).apply()
+            _updateIgnored.value = value
+        }
+
+    private val _updateIgnored = MutableStateFlow(prefs.getString(KEY_UPDATE_IGNORED, "") ?: "")
+    /** 忽略版本号的响应式副本，供「我的」与「关于与更新」同步刷新。 */
+    val ignoredVersionFlow: StateFlow<String> = _updateIgnored.asStateFlow()
+
+    /** 2.1 兼容字段名。 */
+    var updateIgnoredVersion: String
+        get() = ignoredVersion
+        set(value) { ignoredVersion = value }
+
+    override fun recordAttempt(at: Long) {
+        lastUpdateCheckAt = at
+    }
+
+    override fun channelState(channel: UpdateChannel): StoredChannelState {
+        val key = channelKey(channel)
+        val raw = prefs.getString(key, "") ?: ""
+        if (raw.isBlank()) return StoredChannelState()
+        return try {
+            json.decodeFromString(StoredChannelState.serializer(), raw)
+        } catch (e: Exception) {
+            StoredChannelState()
+        }
+    }
+
+    override fun saveChannelState(channel: UpdateChannel, state: StoredChannelState) {
+        val raw = json.encodeToString(StoredChannelState.serializer(), state)
+        prefs.edit().putString(channelKey(channel), raw).apply()
+    }
+
+    private fun channelKey(channel: UpdateChannel): String = when (channel) {
+        UpdateChannel.PAGES -> KEY_CHANNEL_PAGES
+        UpdateChannel.API -> KEY_CHANNEL_API
+    }
 
     companion object {
         const val KEY_THEME_MODE = "theme_mode"
@@ -130,7 +202,13 @@ class UserPreferences(context: Context) {
         const val KEY_CACHE_NOTES = "update_cache_notes"
         const val KEY_CACHE_URL = "update_cache_url"
         const val KEY_CACHE_PUBLISHED = "update_cache_published"
+        const val KEY_CACHE_VERSION_NAME = "update_cache_version_name"
+        const val KEY_CACHE_VERSION_CODE = "update_cache_version_code"
+        const val KEY_CACHE_SOURCE = "update_cache_source"
+        const val KEY_CACHE_CHECKED_AT = "update_cache_checked_at"
         const val KEY_UPDATE_IGNORED = "update_ignored_version"
+        const val KEY_CHANNEL_PAGES = "update_channel_pages"
+        const val KEY_CHANNEL_API = "update_channel_api"
 
         /** 自动检查更新的最小间隔：24 小时。 */
         const val AUTO_UPDATE_INTERVAL_MS = 24L * 60 * 60 * 1000

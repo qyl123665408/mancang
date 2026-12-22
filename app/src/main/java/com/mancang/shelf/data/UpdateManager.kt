@@ -2,301 +2,185 @@ package com.mancang.shelf.data
 
 import android.content.Context
 import android.content.pm.PackageManager
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
+import android.os.Build
+import android.util.Log
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
-import java.io.IOException
-import java.net.ConnectException
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.NoRouteToHostException
-import java.net.SocketTimeoutException
 import java.net.URL
-import java.net.UnknownHostException
-
-/** 版本号比较（语义化版本 major.minor.patch，忽略前缀 v 与 -beta 之类的后缀）。纯函数，便于单元测试。 */
-object VersionCompare {
-    fun parts(version: String): List<Int> =
-        version.trim().removePrefix("v").removePrefix("V").substringBefore('-').substringBefore('+')
-            .split('.').map { it.toIntOrNull() ?: 0 }
-
-    /** 返回负数 / 0 / 正数，分别表示 a 比 b 旧 / 相同 / 新。 */
-    fun compare(a: String, b: String): Int {
-        val x = parts(a)
-        val y = parts(b)
-        val n = maxOf(x.size, y.size)
-        for (i in 0 until n) {
-            val d = x.getOrElse(i) { 0 } - y.getOrElse(i) { 0 }
-            if (d != 0) return if (d > 0) 1 else -1
-        }
-        return 0
-    }
-
-    fun isNewer(candidate: String, current: String): Boolean = compare(candidate, current) > 0
-}
-
-/** GitHub Releases API「最新正式版」返回的字段子集。 */
-@Serializable
-data class GithubRelease(
-    val tag_name: String = "",
-    val name: String = "",
-    val body: String = "",
-    val html_url: String = "",
-    val published_at: String = "",
-    val draft: Boolean = false,
-    val prerelease: Boolean = false,
-)
-
-/** GitHub 接口返回了非 2xx/404 的状态码（例如 403 匿名限流、5xx）。 */
-class HttpStatusException(val code: Int) : Exception("HTTP $code")
-
-/** 2.1：检查更新失败的分类，界面据此给出不同提示（断网 / 超时 / 限流 / 服务异常 / 解析失败 / 其它）。 */
-enum class UpdateErrorKind { OFFLINE, TIMEOUT, RATE_LIMIT, SERVICE, PARSE, OTHER }
-
-data class UpdateFailure(val kind: UpdateErrorKind, val message: String)
-
-/** 把异常归类成用户可读的失败原因（纯函数，便于单元测试）。 */
-object UpdateErrorClassifier {
-    fun classify(e: Throwable): UpdateFailure = when (e) {
-        is HttpStatusException -> when {
-            e.code == 403 || e.code == 429 -> UpdateFailure(
-                UpdateErrorKind.RATE_LIMIT,
-                "检查更新失败：GitHub 接口请求过于频繁（限流），请稍后再试",
-            )
-            e.code in 500..599 -> UpdateFailure(
-                UpdateErrorKind.SERVICE,
-                "检查更新失败：GitHub 服务暂时不可用（HTTP ${e.code}），请稍后再试",
-            )
-            else -> UpdateFailure(
-                UpdateErrorKind.SERVICE,
-                "检查更新失败：服务器返回错误（HTTP ${e.code}），请稍后再试",
-            )
-        }
-        is SocketTimeoutException -> UpdateFailure(UpdateErrorKind.TIMEOUT, "检查更新失败：请求超时，请检查网络后重试")
-        is UnknownHostException, is ConnectException, is NoRouteToHostException ->
-            UpdateFailure(UpdateErrorKind.OFFLINE, "检查更新失败：网络不可用，请检查网络连接后重试")
-        is SerializationException, is IllegalArgumentException ->
-            UpdateFailure(UpdateErrorKind.PARSE, "检查更新失败：返回数据格式异常，无法解析")
-        is IOException -> UpdateFailure(UpdateErrorKind.OFFLINE, "检查更新失败：网络不可用或连接中断，请稍后重试")
-        else -> UpdateFailure(UpdateErrorKind.OTHER, "检查更新失败：${e.message ?: "未知错误"}")
-    }
-}
-
-sealed interface UpdateState {
-    /** 还没有检查过，也没有缓存结果（本次安装内）。 */
-    data object Idle : UpdateState
-
-    /** 正在检查（任何一次检查结束时一定会离开该状态，允许重试）。 */
-    data object Checking : UpdateState
-
-    /** 已是最新（note 非空时说明特殊原因，例如仓库还没有正式 Release）。 */
-    data class UpToDate(
-        val currentVersion: String,
-        val note: String? = null,
-        val lastSuccessAt: Long? = null,
-    ) : UpdateState
-
-    data class Available(
-        val currentVersion: String,
-        val latestVersion: String,
-        val releaseName: String,
-        val notes: String,
-        val releaseUrl: String,
-        val publishedAt: String,
-        /** 用户是否已忽略该版本（「我的」不再提示，但发布页仍可访问） */
-        val ignored: Boolean = false,
-    ) : UpdateState
-
-    data class Failed(
-        val kind: UpdateErrorKind,
-        val message: String,
-        val lastSuccessAt: Long? = null,
-    ) : UpdateState
-}
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 
 /**
- * 软件版本更新检查（2.1）：
- *  - 只访问 GitHub Releases 的公开只读接口，不上传任何私人漫画或阅读数据；
- *  - 手动检查：任何时候可用（读者模式也可以），离开页面后检查继续，同一时刻只执行一次，
- *    结束（成功 / 失败 / 异常）一定退出「正在检查」状态，允许重试；
- *  - 自动检查：默认关闭，自动触发至少间隔 24 小时（按最近一次尝试时间计）；
- *  - 分别记录最近尝试时间与最近成功时间，并缓存最新正式版；失败时保留上次成功的结果与发布页入口；
- *  - 有新版本时「我的」显示提示，可忽略该版本；下载只把官方发布页交给系统浏览器打开。
+ * 真实网络读取：只访问 UpdateEndpoints 的固定 HTTPS 地址，禁止自动重定向，保留系统证书校验；
+ * 响应体按上限读取（版本清单 64 KiB、API 1 MiB），错误响应只截取前 64 KiB 供限流证据分类。
  */
-class UpdateManager(private val context: Context, private val prefs: UserPreferences) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val json = Json { ignoreUnknownKeys = true }
-    private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
-    val state: StateFlow<UpdateState> = _state.asStateFlow()
-    private val inFlight = java.util.concurrent.atomic.AtomicBoolean(false)
-    private var checkJob: kotlinx.coroutines.Job? = null
+class HttpUpdateTransport : UpdateTransport {
+    @Volatile
+    private var active: HttpURLConnection? = null
 
-    init {
-        _state.value = restoredState()
+    /** 用户取消时中断当前阻塞读取，避免等待超时。 */
+    fun disconnectActive() {
+        runCatching { active?.disconnect() }
     }
 
-    /** 从 PackageManager 动态读取当前安装包的版本名（不写死版本号）。 */
-    fun currentVersion(): String = currentVersionName(context)
-
-    /** 根据本地缓存（上次成功结果）还原初始状态，离线也能看到发现的新版本。 */
-    private fun restoredState(): UpdateState {
-        val current = currentVersion()
-        val cached = prefs.cachedRelease()
-        val lastSuccess = prefs.updateLastSuccessAt.takeIf { it > 0 }
-        if (cached.valid) {
-            if (VersionCompare.isNewer(cached.tag, current)) {
-                return UpdateState.Available(
-                    currentVersion = current,
-                    latestVersion = cached.latestVersion,
-                    releaseName = cached.name.ifBlank { cached.tag },
-                    notes = cached.notes,
-                    releaseUrl = cached.url,
-                    publishedAt = cached.publishedAt,
-                    ignored = cached.latestVersion == prefs.updateIgnoredVersion,
-                )
-            }
-            if (lastSuccess != null) return UpdateState.UpToDate(current, lastSuccessAt = lastSuccess)
-        }
-        return UpdateState.Idle
-    }
-
-    /** 应用启动时调用：仅在用户开启自动检查且距上次尝试满 24 小时时发起一次检查（默认关闭）。 */
-    fun maybeAutoCheck() {
-        if (!prefs.updateAuto.value) return
-        val last = prefs.updateLastTryAt
-        if (last > 0 && System.currentTimeMillis() - last < UserPreferences.AUTO_UPDATE_INTERVAL_MS) return
-        if (inFlight.get()) return
-        checkJob = scope.launch { runCheck() }
-    }
-
-    /** 手动检查更新：立即返回，检查在后台继续；已有检查在进行时不重复发起。 */
-    fun checkNow() {
-        if (inFlight.get()) return
-        checkJob = scope.launch { runCheck() }
-    }
-
-    /**
-     * 取消正在进行的检查：协程取消后 runCheck 的 finally 会把状态置为「已取消（失败）」，退出「正在检查」并允许重试。
-     */
-    fun cancelCheck() {
-        checkJob?.cancel()
-        checkJob = null
-    }
-
-    /** 忽略某个版本（不再在「我的」提示）。 */
-    fun ignoreVersion(version: String) {
-        prefs.updateIgnoredVersion = version
-        val s = _state.value
-        if (s is UpdateState.Available && s.latestVersion == version) _state.value = s.copy(ignored = true)
-    }
-
-    /** 取消忽略（例如用户希望重新看到提示）。 */
-    fun unignoreVersion() {
-        prefs.updateIgnoredVersion = ""
-        val s = _state.value
-        if (s is UpdateState.Available) _state.value = s.copy(ignored = false)
-    }
-
-    private suspend fun runCheck() {
-        if (!inFlight.compareAndSet(false, true)) return
-        _state.value = UpdateState.Checking
-        var finalState: UpdateState = UpdateState.Failed(UpdateErrorKind.OTHER, "检查更新失败：未知错误")
-        try {
-            finalState = withContext(Dispatchers.IO) { fetchAndEvaluate() }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            finalState = UpdateState.Failed(UpdateErrorKind.OTHER, "检查已取消，可重新检查")
-            throw e
-        } catch (e: Throwable) {
-            val f = UpdateErrorClassifier.classify(e)
-            finalState = UpdateState.Failed(f.kind, f.message, prefs.updateLastSuccessAt.takeIf { it > 0 })
-        } finally {
-            val now = System.currentTimeMillis()
-            prefs.updateLastTryAt = now
-            // 无论成功、失败还是异常，都一定退出「正在检查」状态，允许重试
-            _state.value = finalState
-            inFlight.set(false)
-        }
-    }
-
-    private fun fetchAndEvaluate(): UpdateState {
-        val current = currentVersion()
-        val now = System.currentTimeMillis()
-        val release = try {
-            fetchLatest()
-        } catch (e: Throwable) {
-            val f = UpdateErrorClassifier.classify(e)
-            android.util.Log.w("MancangUpdate", "检查更新失败[${f.kind}]: ${e.javaClass.simpleName}: ${e.message}")
-            return UpdateState.Failed(f.kind, f.message, prefs.updateLastSuccessAt.takeIf { it > 0 })
-        }
-        // 成功拿到响应：记录成功时间并缓存最新正式版（404 表示仓库还没有正式 Release，缓存清空）
-        prefs.updateLastSuccessAt = now
-        if (release == null) {
-            prefs.saveCachedRelease(CachedRelease())
-            return UpdateState.UpToDate(current, note = "仓库还没有已发布的正式版本", lastSuccessAt = now)
-        }
-        if (release.tag_name.isBlank()) {
-            return UpdateState.Failed(UpdateErrorKind.PARSE, "检查更新失败：返回数据格式不正确", lastSuccessAt = now)
-        }
-        val cached = CachedRelease(
-            tag = release.tag_name,
-            name = release.name,
-            notes = release.body.trim(),
-            url = release.html_url,
-            publishedAt = release.published_at,
-        )
-        prefs.saveCachedRelease(cached)
-        return if (VersionCompare.isNewer(release.tag_name, current)) {
-            UpdateState.Available(
-                currentVersion = current,
-                latestVersion = cached.latestVersion,
-                releaseName = release.name.ifBlank { release.tag_name },
-                notes = cached.notes,
-                releaseUrl = release.html_url,
-                publishedAt = release.published_at,
-                ignored = cached.latestVersion == prefs.updateIgnoredVersion,
-            )
-        } else {
-            UpdateState.UpToDate(current, lastSuccessAt = now)
-        }
-    }
-
-    /** 返回 null 表示仓库还没有正式 Release（HTTP 404）。 */
-    private fun fetchLatest(): GithubRelease? {
-        val conn = (URL(API_URL).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8000
-            readTimeout = 8000
+    override fun get(
+        url: String,
+        accept: String,
+        etag: String?,
+        lastModified: String?,
+        timeoutMs: Int,
+        maxBytes: Int,
+    ): RawHttpResponse {
+        if (url !in UpdateEndpoints.allowedUrls()) throw UpdateDataException("不允许的更新地址")
+        val parsed = URL(url)
+        if (parsed.protocol != "https") throw UpdateDataException("更新地址必须使用 HTTPS")
+        val timeout = timeoutMs.coerceAtLeast(1)
+        val conn = (parsed.openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
+            useCaches = false
+            connectTimeout = timeout
+            readTimeout = timeout
             requestMethod = "GET"
-            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("Accept", accept)
             setRequestProperty("User-Agent", "Mancang-Android")
+            setRequestProperty("Cache-Control", "no-cache")
+            if (!etag.isNullOrBlank()) setRequestProperty("If-None-Match", etag)
+            if (!lastModified.isNullOrBlank()) setRequestProperty("If-Modified-Since", lastModified)
+        }
+        active = conn
+        runCatching {
+            Log.i("MancangUpdate", "GET ${parsed.host}${parsed.path} timeout=${timeout}ms conditional=${!etag.isNullOrBlank() || !lastModified.isNullOrBlank()}")
         }
         try {
             val code = conn.responseCode
-            if (code == 404) return null
-            if (code !in 200..299) throw HttpStatusException(code)
-            val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            return json.decodeFromString(GithubRelease.serializer(), text)
+            val headers = HashMap<String, String>()
+            conn.headerFields.forEach { (k, values) ->
+                if (k != null && values != null) headers[k.lowercase()] = values.joinToString(",")
+            }
+            if (code == 304) return RawHttpResponse(code, headers, "")
+            val stream: InputStream? = if (code in 200..299) conn.inputStream else conn.errorStream
+            val bytes = if (stream == null) {
+                ByteArray(0)
+            } else {
+                stream.use { input ->
+                    if (code in 200..299) readBounded(input, maxBytes)
+                    else readBoundedLenient(input, 64 * 1024)
+                }
+            }
+            val body = decodeUtf8Strict(bytes)
+            return RawHttpResponse(code, headers, body)
         } finally {
-            conn.disconnect()
+            if (active === conn) active = null
+            runCatching { conn.disconnect() }
         }
     }
 
-    companion object {
-        const val API_URL = "https://api.github.com/repos/qyl123665408/mancang/releases/latest"
-        const val RELEASES_PAGE = "https://github.com/qyl123665408/mancang/releases"
+    private fun readBounded(input: InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) throw UpdateResponseTooLargeException(maxBytes)
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
 
-        fun currentVersionName(context: Context): String = try {
+    private fun readBoundedLenient(input: InputStream, limit: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(4096)
+        var total = 0
+        while (total < limit) {
+            val n = input.read(buf, 0, minOf(buf.size, limit - total))
+            if (n < 0) break
+            out.write(buf, 0, n)
+            total += n
+        }
+        return out.toByteArray()
+    }
+
+    private fun decodeUtf8Strict(bytes: ByteArray): String {
+        return try {
+            val decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            decoder.decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (e: CharacterCodingException) {
+            throw UpdateDataException("响应不是合法 UTF-8")
+        }
+    }
+}
+
+/**
+ * 软件版本更新检查（3.1 双渠道，Android 入口）：
+ *  - 正常优先读取 GitHub Pages 静态版本清单（不消耗 GitHub REST API 匿名额度）；主渠道失败 / 无效 / 冲突 / 拖旧时，
+ *    若备用渠道不在等待期，再查询一次 GitHub Releases latest；
+ *  - 渠道失败原因、限流等待时间（Retry-After / X-RateLimit-Reset / 本地逐次退避）与 304 验证缓存分开持久化；
+ *  - 手动检查后台执行、离开页面继续、可取消且取消后允许立即重试；30 秒内重复点击复用当前状态；
+ *  - 自动检查默认关闭，启动与开启开关共用同一 24 小时判断；启动触发只保留在 MancangApp.onCreate；
+ *  - 有效结果与成功时间一起保存；失败 / 取消 / 404 / 解析失败 / 冲突不改写最近成功时间与缓存；
+ *  - 下载只把从校验通过的标签构造的官方发布页交给系统浏览器打开。
+ * 具体并发/取消/防抖逻辑在纯 JVM 的 UpdateCheckCoordinator 中实现并单测。
+ */
+class UpdateManager(private val context: Context, private val prefs: UserPreferences) {
+    private val transport = HttpUpdateTransport()
+    private val engine = UpdateEngine(transport, prefs, SystemUpdateClock)
+    private val installed: InstalledVersion = readInstalledVersion(context)
+    private val coordinator = UpdateCheckCoordinator(
+        storage = prefs,
+        engine = engine,
+        installed = installed,
+        autoCheckEnabled = { prefs.updateAuto.value },
+        clock = SystemUpdateClock,
+        onCancelTransport = { transport.disconnectActive() },
+        log = { message -> runCatching { Log.i("MancangUpdate", message) } },
+    )
+
+    val state: StateFlow<UpdateState> = coordinator.state
+
+    /** 从 PackageManager 动态读取当前安装包的版本名（不写死版本号）。 */
+    fun currentVersion(): String = installed.versionName
+
+    /** 应用启动时调用：仅在开启自动检查且距上次真正发出请求满 24 小时时发起一次检查（默认关闭）。 */
+    fun maybeAutoCheck() = coordinator.maybeAutoCheck()
+
+    /** 手动检查：后台继续；已有检查进行中或 30 秒内刚发出过请求时复用当前状态。取消后允许立即重试。 */
+    fun checkNow() = coordinator.checkNow()
+
+    /** 取消当前检查：立即中断连接、不启动备用请求；已记录的服务端限制仍然有效。 */
+    fun cancelCheck() = coordinator.cancelCheck()
+
+    /** 忽略某个版本（不再在「我的」提示；本页与发布页仍可查看）。 */
+    fun ignoreVersion(version: String) = coordinator.ignoreVersion(version)
+
+    /** 取消忽略（例如用户希望重新看到提示）。 */
+    fun unignoreVersion() = coordinator.unignoreVersion()
+
+    companion object {
+        const val PAGES_URL = UpdateEndpoints.PAGES_URL
+        const val API_URL = UpdateEndpoints.API_URL
+        const val RELEASES_PAGE = UpdateEndpoints.RELEASES_PAGE
+
+        fun currentVersionName(context: Context): String = readInstalledVersion(context).versionName
+
+        fun readInstalledVersion(context: Context): InstalledVersion = try {
             val pm = context.packageManager
             @Suppress("DEPRECATION")
-            pm.getPackageInfo(context.packageName, 0).versionName ?: "0.0.0"
+            val info = pm.getPackageInfo(context.packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            InstalledVersion(info.versionName ?: "0.0.0", code)
         } catch (e: PackageManager.NameNotFoundException) {
-            "0.0.0"
+            InstalledVersion("0.0.0", 0L)
         }
     }
 }

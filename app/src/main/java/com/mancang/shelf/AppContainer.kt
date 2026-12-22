@@ -29,7 +29,7 @@ class MancangApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        // 2.1：启动时若用户开启了自动检查更新，且距上次尝试满 24 小时，后台静默检查一次（默认关闭）
+        // 3.1：自动检查更新的唯一启动触发点：用户开启自动检查且距上次真正发出请求满 24 小时时，后台检查一次（默认关闭）
         runCatching { container.updateManager.maybeAutoCheck() }
     }
 }

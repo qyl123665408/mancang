@@ -124,7 +124,7 @@ private enum class PageLoadState { LOADING, OK, FAILED }
  * 阅读页（2.1）· 沉浸式条漫阅读：
  *  - 背景色跟随「阅读设置」（纯黑 / 深灰 / 暖白），可选择进入时默认全屏；
  *  - 位置与已读分开：首次进入有内容的章节且内容加载成功后记「阅读中」；最后一张图的底边进入可读区（或正文不足一屏且成功显示）才记「已读」；
- *  - 进度百分比按显示高度统一计算：已滚动正文距离 /（正文总高度 − 视窗高度），排除页间缝隙与话末卡片；短于一屏显示后即读完；
+ *  - 进度百分比按显示高度统一计算：已滚动正文距离 /（正文总高度 − 视窗高度），排除话末卡片；话内图片之间 0px 无缝，短于一屏显示后即读完；
  *  - 拖动滑块按相同比例反算目标图片、长图分区及区内偏移（readerTargetForPercent）；
  *  - 保存 图片 ID + 页内比例 + chapterPercent；恢复仍按图片 ID 与页内比例，旧记录没有百分比不影响恢复；
  *  - 上一话 / 下一话 / 话末按钮跳过空章节；空章节提示并返回目录，不会记为阅读中；
@@ -416,20 +416,16 @@ private fun ReaderContent(
                 },
         ) {
             itemsIndexed(items, key = { _, it -> "${pages[it.pageIndex].id}-${it.tileIndex}" }) { _, item ->
-                Column(Modifier.fillMaxWidth()) {
-                    ReaderItemView(
-                        page = pages[item.pageIndex],
-                        item = item,
-                        screenWidthPx = screenWidthPx,
-                        bgColor = bgColor,
-                        imageStore = imageStore,
-                        isLastPage = item.pageIndex == pages.lastIndex,
-                        onLastPageState = { st -> lastPageState = st },
-                    )
-                    if (item.tileIndex == item.tileCount - 1) {
-                        Spacer(Modifier.fillMaxWidth().height(4.dp))
-                    }
-                }
+                // 3.1：话内所有图片（含超长图分区与相邻页）直接首尾相接，不插入任何间距，做到 0px 无缝衔接。
+                ReaderItemView(
+                    page = pages[item.pageIndex],
+                    item = item,
+                    screenWidthPx = screenWidthPx,
+                    bgColor = bgColor,
+                    imageStore = imageStore,
+                    isLastPage = item.pageIndex == pages.lastIndex,
+                    onLastPageState = { st -> lastPageState = st },
+                )
             }
             item(key = "reader-end") {
                 EndOfChapterCard(
@@ -597,7 +593,8 @@ private fun ReaderItemView(
             LongTileImage(
                 file = file,
                 topFraction = item.topFraction,
-                bottomFraction = (item.topFraction + item.heightFraction).coerceAtMost(1f),
+                // 与下一块 top = (tileIndex + 1) / tileCount 同源，避免浮点边界差异造成接缝或重叠
+                bottomFraction = ((item.tileIndex + 1).toFloat() / item.tileCount).coerceAtMost(1f),
                 displayWidthPx = screenWidthPx,
                 reportState = isLastPage && item.tileIndex == item.tileCount - 1,
                 onState = onLastPageState,

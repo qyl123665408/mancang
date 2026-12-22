@@ -118,8 +118,8 @@ fun readerProgressAt(
 }
 
 /**
- * 2.1 阅读进度（按显示高度统一计算，进度条与书架百分比共用同一规则）：
- *  - 正文高度 = 各图片显示高度之和（显示高度 = 屏宽 × 图片高宽比），不含页间缝隙与话末卡片；
+ * 3.1 阅读进度（按显示高度统一计算，进度条与书架百分比共用同一规则）：
+ *  - 话内所有图片与长图分区之间 0px 无缝，正文高度 = 各图片显示高度之和（显示高度 = 屏宽 × 图片高宽比），不含话末卡片；
  *  - 可滚动距离 = max(0, 正文高度 − 阅读视窗高度)；
  *  - 当前位置百分比 = 已滚动正文距离 / 可滚动距离，限制在 0%..100%；
  *  - 正文不足一屏（可滚动距离为 0）：内容成功显示后直接记为读完（由界面在布局完成后判定）。
@@ -130,7 +130,7 @@ data class ReaderProgressPoint(
     val pageOffsetRatio: Float,
     /** 当前话的阅读百分比（0..1） */
     val percent: Float,
-    /** 已滚动正文距离（像素，不含页间缝隙） */
+    /** 已滚动正文距离（像素） */
     val scrolledPx: Float,
     /** 可滚动距离（像素）；为 0 表示正文不足一屏 */
     val scrollablePx: Float,
@@ -140,7 +140,7 @@ data class ReaderProgressPoint(
 fun pageDisplayHeights(pages: List<PageEntity>, screenWidthPx: Int): FloatArray =
     FloatArray(pages.size) { i -> (screenWidthPx.coerceAtLeast(1) * pageHeightRatio(pages[i])).coerceAtLeast(1f) }
 
-/** 正文总高度（像素，不含页间缝隙与话末卡片）。 */
+/** 正文总高度（像素，不含话末卡片；话内图片之间 0px 无缝）。 */
 fun readerContentHeight(pages: List<PageEntity>, screenWidthPx: Int): Float {
     var total = 0f
     for (p in pages) total += (screenWidthPx.coerceAtLeast(1) * pageHeightRatio(p)).coerceAtLeast(1f)
@@ -187,7 +187,7 @@ fun readerProgressPoint(
     var pageTop = 0f
     for (i in 0 until pageIdx) pageTop += heights[i]
     val tileH = pageH * item.heightFraction
-    // 列表项内偏移包含最后一块后面的页间缝隙；计算正文距离时只取本块内容高度
+    // 3.1 起列表项内不再有页间缝隙，项内偏移直接按本块显示高度截断
     val withinTile = firstVisibleItemScrollOffset.coerceIn(0, tileH.toInt().coerceAtLeast(0)).toFloat()
     val withinPage = (item.topFraction * pageH + withinTile).coerceIn(0f, pageH)
     val scrolled = (pageTop + withinPage).coerceIn(0f, total)

@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>漫藏 · 本地离线私人漫画书架</title>
+<style>
+  :root {
+    --bg: #fff8f1;
+    --card: #ffffff;
+    --text: #2b1d14;
+    --muted: #7a6558;
+    --primary: #d9772b;
+    --primary-soft: #ffe8d2;
+    --border: #f0dccb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1410;
+      --card: #261c16;
+      --text: #f7ece2;
+      --muted: #c2ab9b;
+      --primary: #ffab66;
+      --primary-soft: #3a271a;
+      --border: #3d2b20;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.65;
+  }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 20px 56px; }
+  .hero {
+    display: flex; gap: 18px; align-items: center;
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 22px; padding: 22px;
+  }
+  .logo {
+    flex: 0 0 76px; width: 76px; height: 76px; border-radius: 20px;
+    background: linear-gradient(145deg, #f29a4b, #c85f1e);
+    display: grid; place-items: center; box-shadow: 0 8px 20px rgba(200, 95, 30, .28);
+  }
+  .logo svg { width: 48px; height: 48px; }
+  h1 { margin: 0 0 4px; font-size: 26px; letter-spacing: .02em; }
+  .subtitle { margin: 0; color: var(--muted); font-size: 14px; }
+  .badge {
+    display: inline-block; margin-top: 8px; padding: 2px 10px; border-radius: 999px;
+    background: var(--primary-soft); color: var(--primary); font-size: 12px; font-weight: 600;
+  }
+  section {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 18px; padding: 18px 20px; margin-top: 16px;
+  }
+  h2 { margin: 0 0 10px; font-size: 17px; }
+  ul { margin: 0; padding-left: 20px; }
+  li { margin: 4px 0; }
+  a { color: var(--primary); }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .button {
+    display: inline-block; padding: 11px 18px; border-radius: 12px; text-decoration: none;
+    font-weight: 600; font-size: 14px; border: 1px solid var(--border); color: var(--text);
+    background: var(--card);
+  }
+  .button.primary { background: var(--primary); border-color: var(--primary); color: #1b1410; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px; background: var(--primary-soft); color: var(--primary);
+    padding: 2px 6px; border-radius: 6px; word-break: break-all;
+  }
+  footer { margin-top: 20px; color: var(--muted); font-size: 12px; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <div class="hero">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 64 64" fill="none">
+        <path d="M8 15c8-2 14-1 20 3v33c-6-4-12-5-20-3V15Z" fill="#fff" fill-opacity=".94"/>
+        <path d="M56 15c-8-2-14-1-20 3v33c6-4 12-5 20-3V15Z" fill="#fff" fill-opacity=".82"/>
+        <path d="M28 18c2 1 4 2 4 2v33s-2-1-4-2V18Z" fill="#ffe1c7"/>
+        <path d="M13 25c4-1 7 0 10 1M13 32c4-1 7 0 10 1M41 25c4-1 7-2 10-1M41 32c4-1 7-2 10-1" stroke="#d9772b" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div>
+      <h1>漫藏</h1>
+      <p class="subtitle">本地离线的私人漫画书架 · Android</p>
+      <span class="badge">稳定版 · 免费开源</span>
+    </div>
+  </div>
+
+  <section>
+    <h2>这是什么</h2>
+    <p style="margin:0;color:var(--muted);font-size:14px;">
+      漫藏把本地图片整理成「漫画 → 章节 → 图片」，全部数据只保存在你的设备上。
+      不注册账号、不上传漫画、不申请存储权限，断网也能照常阅读、编辑、导入和备份。
+    </p>
+  </section>
+
+  <section>
+    <h2>主要功能</h2>
+    <ul>
+      <li>文件夹 / ZIP / CBZ 批量导入，支持追加章节、章节封面与双封面</li>
+      <li>系统分享、打开方式与应用内插入新话，每话都可以通过 ZIP 导入</li>
+      <li>章节列表自动截取该话倒数第二张图片的片段作为缩略图</li>
+      <li>话内相邻图片 0px 无缝条漫阅读，长图分区解码，支持横竖屏全屏缩放</li>
+      <li>精确阅读进度恢复、阅读百分比、个人书架、作者 / 读者模式</li>
+      <li>回收站与 ZIP 备份恢复，备份带清单校验与提交后清理保护</li>
+      <li>内置双渠道更新检查：优先读取本页 <code>version.json</code> 静态清单，必要时才查询 GitHub Releases 公开接口；不会自动下载或静默安装</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>下载与版本信息</h2>
+    <p style="margin:0 0 6px;font-size:14px;color:var(--muted);">
+      正式安装包只通过 GitHub Releases 发布；本页所在分支只部署静态版本清单与说明页，不包含 APK 或签名文件。
+    </p>
+    <div class="actions">
+      <a class="button primary" href="https://github.com/qyl123665408/mancang/releases">打开官方发布页下载 APK</a>
+      <a class="button" href="version.json">查看版本清单 version.json</a>
+      <a class="button" href="https://github.com/qyl123665408/mancang">GitHub 源码仓库</a>
+    </div>
+  </section>
+
+  <section>
+    <h2>隐私说明</h2>
+    <p style="margin:0;font-size:14px;color:var(--muted);">
+      联网仅用于检查软件更新：正常优先读取本页的 GitHub Pages 静态版本清单，主渠道不可用或内容异常时才访问
+      GitHub Releases 公开接口。检查请求不携带漫画、图片、作者信息、阅读记录或设备唯一标识。
+    </p>
+  </section>
+
+  <footer>漫藏 · Mancang · 本地优先的漫画阅读与整理工具</footer>
+</main>
+</body>
+</html>
