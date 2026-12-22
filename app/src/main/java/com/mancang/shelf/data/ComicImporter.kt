@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.room.withTransaction
+import com.mancang.shelf.util.ChapterNumbering
 import com.mancang.shelf.util.ImportRules
 import com.mancang.shelf.util.NaturalOrder
 import kotlinx.coroutines.Dispatchers
@@ -1223,7 +1224,7 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
         withContext(Dispatchers.IO) { commitInternal(jobId, onProgress) }
     }
 
-    private fun commitInternal(jobId: String, onProgress: (ImportProgress) -> Unit): ImportCommitResult {
+    private suspend fun commitInternal(jobId: String, onProgress: (ImportProgress) -> Unit): ImportCommitResult {
         val job = loadJob(jobId) ?: throw ImportException("导入任务不存在或已被丢弃")
         val dir = jobDir(jobId)
         val stagedDir = File(dir, "staged")
@@ -1339,6 +1340,32 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             return ImportCommitResult(c.id, 0, 0, skipped, failedPages, notes + "该导入任务已经提交过，无需重复导入", alreadyCommitted = true)
         }
 
+        // 4.5) 3.0：批量导入/追加同样检查章节编号唯一（目标书内 + 本批次重号），避免绕过编号规则
+        run {
+            val existingSlots = if (job.isAppend) {
+                chapterDao.getActive(job.comicId).map { ChapterNumbering.ChapterSlot(it.id, it.title, it.sortOrder) }
+            } else emptyList()
+            val batchSeen = HashMap<Long, String>()
+            for (p in plans) {
+                val title = p.jobChapter.title.trim().ifEmpty { "未命名章节" }
+                val parsed = ChapterNumbering.parseTitle(title) ?: continue
+                val existing = existingSlots.firstOrNull { it.number == parsed.number }
+                if (existing != null) {
+                    throw ImportException(
+                        "章节序号重复：" + ChapterNumbering.duplicateMessage(parsed.number, parsed.unit, existing.title) +
+                            "。请在预览里改名或调整已有章节序号后再导入"
+                    )
+                }
+                val prev = batchSeen[parsed.number]
+                if (prev != null) {
+                    throw ImportException(
+                        "本批次章节序号重复：「$prev」与「$title」使用同一序号 ${parsed.number}，请改名或调整后再导入"
+                    )
+                }
+                batchSeen[parsed.number] = title
+            }
+        }
+
         // 5) 核对暂存文件与缩略图完整
         var pagesTotalBytes = 0L
         for (p in plans) {
@@ -1356,8 +1383,11 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             throw ImportException("存储空间不足，无法保存导入（需要约 ${BackupManager.formatBytes(pagesTotalBytes)}，可用 ${BackupManager.formatBytes(repo.imageStore.libraryDir.usableSpace)}）")
         }
 
-        // 6) 复制文件到书库（先记下所有新文件，失败时全部删除）；本步骤可重复执行（覆盖同名）
+        // 6) 复制文件到书库（先记下所有新文件，提交前失败时全部删除）；本步骤可重复执行（覆盖同名）
         val createdFiles = ArrayList<File>()
+        var newChapters = 0
+        var newPages = 0
+        var dbCommitted = false
         try {
             onProgress(ImportProgress.Committing("正在写入图片文件…"))
             for (p in plans) {
@@ -1398,8 +1428,6 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
 
             // 7) 短事务写数据库
             onProgress(ImportProgress.Committing("正在保存数据…"))
-            var newChapters = 0
-            var newPages = 0
             val now = System.currentTimeMillis()
             kotlinx.coroutines.runBlocking {
                 db.withTransaction {
@@ -1446,24 +1474,25 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
                     }
                 }
             }
-            // 8) 提交成功：标记完成并清理任务目录（失败只影响清理，不影响已写入内容）
-            writeJob(job.copy(committed = true))
-            runCatching { dir.deleteRecursively() }
-            if (existingComic != null) notes.add(0, "已追加到《${existingComic.title}》末尾")
-            return ImportCommitResult(
-                comicId = targetComicId,
-                newChapters = newChapters,
-                newPages = newPages,
-                skippedDuplicates = skipped,
-                failedPages = failedPages,
-                notes = notes,
-            )
+            dbCommitted = true
         } catch (e: Throwable) {
-            // 回滚本次新增文件（数据库事务已回滚或未开始），任务保留可重试
-            createdFiles.forEach { runCatching { if (it.exists()) it.delete() } }
+            // 提交前失败：数据库事务已回滚或未开始，只清理本次新增且未被引用的文件
+            if (!dbCommitted) createdFiles.forEach { runCatching { if (it.exists()) it.delete() } }
             if (e is ImportException) throw e
             throw ImportException("保存导入结果失败（${e.message ?: "未知错误"}），已回滚，书库没有改动；可重试")
         }
+        // 8) 提交成功后的清理与完成标记独立处理：即使失败也绝不进入删除正式文件的分支
+        runCatching { writeJob(job.copy(committed = true)) }
+        runCatching { dir.deleteRecursively() }
+        if (existingComic != null) notes.add(0, "已追加到《${existingComic.title}》末尾")
+        return ImportCommitResult(
+            comicId = targetComicId,
+            newChapters = newChapters,
+            newPages = newPages,
+            skippedDuplicates = skipped,
+            failedPages = failedPages,
+            notes = notes,
+        )
     }
 
     companion object {

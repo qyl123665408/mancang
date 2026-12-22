@@ -4,7 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,12 +27,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.mancang.shelf.data.AppMode
+import com.mancang.shelf.data.ExternalImportContract
+import com.mancang.shelf.data.ExternalImportStore
 import com.mancang.shelf.data.ImportJob
 import com.mancang.shelf.data.ImportJobChapter
 import com.mancang.shelf.ui.theme.ManCangTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 /** 应用内的页面。使用轻量的返回栈管理，不依赖第三方导航库。 */
 sealed interface Screen {
@@ -52,7 +58,18 @@ sealed interface Screen {
 
     /** 2.1：批量导入预览 / 进度页（仅作者） */
     data object Import : Screen
+
+    /** 3.0：应用内插入一话（图片 / 单话 ZIP，共用外部导入确认页） */
+    data object InternalImport : Screen
 }
+
+private data class InternalImportRequest(
+    val key: String,
+    val uris: List<android.net.Uri>,
+    val comicId: Long,
+    val initialAnchor: com.mancang.shelf.util.ChapterNumbering.InsertPoint?,
+    val positionLocked: Boolean,
+)
 
 /**
  * 只有作者模式才能进入的页面（界面层导航拦截；业务层还有 requireAuthor 守卫）。
@@ -60,12 +77,15 @@ sealed interface Screen {
  * 不展示备份 / 恢复 / 回收站 / 清理入口（备份与仓库层同样有作者守卫）。
  */
 private fun Screen.authorOnly(): Boolean = when (this) {
-    is Screen.Editor, is Screen.EditPreview, is Screen.ComicEditor, Screen.Trash, is Screen.ChapterCover, Screen.Import -> true
+    is Screen.Editor, is Screen.EditPreview, is Screen.ComicEditor, Screen.Trash, is Screen.ChapterCover, Screen.Import, Screen.InternalImport -> true
     else -> false
 }
 
 @Composable
-fun ManCangRoot() {
+fun ManCangRoot(
+    openAfterImport: Pair<Long, Long>? = null,
+    onOpenAfterImportConsumed: () -> Unit = {},
+) {
     val container = currentContainer()
     val repo = container.repo
     val imageStore = container.imageStore
@@ -108,6 +128,10 @@ fun ManCangRoot() {
 
     // 追加章节的目标作品：选完文件夹 / 压缩包后按目标作品扫描查重
     var appendComicId by remember { mutableStateOf<Long?>(null) }
+
+    // 3.0：应用内插入一话的图片 / ZIP 选择目标（作品 + 预选位置 + 是否锁定位置）
+    var pendingInsert by remember { mutableStateOf<Triple<Long, com.mancang.shelf.util.ChapterNumbering.InsertPoint?, Boolean>?>(null) }
+    var internalImportRequest by remember { mutableStateOf<InternalImportRequest?>(null) }
 
     val stack = remember { mutableStateListOf<Screen>(Screen.Main) }
     fun push(screen: Screen) {
@@ -157,16 +181,73 @@ fun ManCangRoot() {
             appendComicId = null
         }
     }
+    // 3.0：应用内插入一话——多张图片 / 单话 ZIP
+    val insertImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val p = pendingInsert
+        pendingInsert = null
+        if (p != null && uris.isNotEmpty()) {
+            internalImportRequest = InternalImportRequest(
+                key = UUID.randomUUID().toString().take(8),
+                uris = uris,
+                comicId = p.first,
+                initialAnchor = p.second,
+                positionLocked = p.third,
+            )
+            push(Screen.InternalImport)
+        }
+    }
+    val insertZipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val p = pendingInsert
+        pendingInsert = null
+        if (p != null && uri != null) {
+            internalImportRequest = InternalImportRequest(
+                key = UUID.randomUUID().toString().take(8),
+                uris = listOf(uri),
+                comicId = p.first,
+                initialAnchor = p.second,
+                positionLocked = p.third,
+            )
+            push(Screen.InternalImport)
+        }
+    }
 
     // 启动时自动清理回收站里超过 30 天的内容；开启了自动检查更新时按 24 小时间隔检查一次；
     // 发现未完成的导入任务时提示「继续 / 丢弃」
     LaunchedEffect(Unit) {
+        // 3.0：启动恢复上次未完成的外部导入暂存（跳过当前进程内正在预览的会话）
+        val rec = withContext(Dispatchers.IO) {
+            runCatching {
+                ExternalImportStore.recoverOrphans(
+                    context.applicationContext,
+                    repo.db,
+                    imageStore,
+                    ExternalImportSessionRegistry.activeImportSessionIds(),
+                )
+            }.getOrNull()
+        }
+        if (rec != null && (rec.cleanedUncommitted || rec.unknownKept)) {
+            val msg = buildString {
+                append("已自动处理上次未完成的外部导入暂存")
+                if (rec.cleanedUncommitted) append("：未提交的暂存已清理，请重新分享导入")
+                if (rec.unknownKept) append("；有无法识别的暂存目录已保留")
+            }
+            android.widget.Toast.makeText(context.applicationContext, msg, android.widget.Toast.LENGTH_LONG).show()
+        }
         withContext(Dispatchers.IO) { runCatching { repo.purgeExpired() } }
         runCatching { updateManager.maybeAutoCheck() }
         val jobs = withContext(Dispatchers.IO) { runCatching { importer.listPendingJobs() }.getOrElse { emptyList() } }
         if (jobs.isNotEmpty()) {
             pendingJob = jobs.first()
             showPendingDialog = true
+        }
+    }
+    // 外部导入完成后「查看新增章节」：直接打开目标作品详情
+    LaunchedEffect(openAfterImport) {
+        val target = openAfterImport
+        if (target != null) {
+            while (stack.size > 1) stack.removeAt(stack.lastIndex)
+            stack.add(Screen.Detail(target.first))
+            onOpenAfterImportConsumed()
         }
     }
     // 从导入页 / 数据管理返回后刷新未完成任务横幅
@@ -239,6 +320,14 @@ fun ManCangRoot() {
                     multiZipPicker.launch(arrayOf("application/zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/octet-stream", "*/*"))
                 },
                 onEditComic = { push(Screen.ComicEditor(it)) },
+                onInsertImages = { comicId, anchor, locked ->
+                    pendingInsert = Triple(comicId, anchor, locked)
+                    insertImagePicker.launch(arrayOf("image/*"))
+                },
+                onInsertZip = { comicId, anchor, locked ->
+                    pendingInsert = Triple(comicId, anchor, locked)
+                    insertZipPicker.launch(arrayOf("application/zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/octet-stream", "*/*"))
+                },
             )
 
             is Screen.Editor -> PageEditScreen(
@@ -283,6 +372,47 @@ fun ManCangRoot() {
                     push(Screen.DataManage)
                 },
             )
+
+            Screen.InternalImport -> {
+                val req = internalImportRequest
+                if (req == null) {
+                    LaunchedEffect(Unit) { pop() }
+                    Box(Modifier.fillMaxSize())
+                } else {
+                    val internalVm: ExternalImportViewModel = viewModel(
+                        key = "internal_import_${req.key}",
+                        factory = viewModelFactory {
+                            initializer {
+                                ExternalImportViewModel(
+                                    appContext = context.applicationContext,
+                                    repo = repo,
+                                    prefs = prefs,
+                                    request = ExternalImportContract.ImportRequest(
+                                        entry = ExternalImportContract.EntryKind.INTERNAL,
+                                        uris = req.uris,
+                                        fixedComicId = req.comicId,
+                                        initialAnchor = req.initialAnchor,
+                                        positionLocked = req.positionLocked,
+                                    ),
+                                    acquireExternalLock = false,
+                                )
+                            }
+                        },
+                    )
+                    ExternalImportScreen(
+                        vm = internalVm,
+                        imageStore = imageStore,
+                        prefs = prefs,
+                        isInternal = true,
+                        onViewComic = { internalVm.finishSuccess() },
+                        onFinishSuccess = { internalVm.finishSuccess() },
+                        onInternalFinished = {
+                            internalImportRequest = null
+                            pop()
+                        },
+                    )
+                }
+            }
 
             Screen.Trash -> TrashScreen(repo = repo, onBack = { pop() })
 

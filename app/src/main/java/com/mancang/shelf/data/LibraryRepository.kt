@@ -3,6 +3,7 @@ package com.mancang.shelf.data
 import android.net.Uri
 import androidx.room.withTransaction
 import com.mancang.shelf.util.ChapterNaming
+import com.mancang.shelf.util.ChapterNumbering
 import com.mancang.shelf.util.Format
 import com.mancang.shelf.util.PageRef
 import com.mancang.shelf.util.ProgressResolver
@@ -63,6 +64,53 @@ sealed interface ChapterCoverEdit {
     /** 从手机选择独立图片并裁剪 */
     data class FromUri(val uri: Uri, val crop: ImageStore.CropSpec = ImageStore.CropSpec()) : ChapterCoverEdit
 }
+
+/** 3.0：待插入的一页（fileName 已是 library 目录下的唯一文件名，缩略图已由调用方生成）。 */
+data class NewChapterPage(
+    val fileName: String,
+    val originalName: String,
+    val width: Int = 1,
+    val height: Int = 1,
+)
+
+/** 3.0：插入/新建一话的提交请求（预览校验与事务内校验共用同一套规则）。 */
+data class ChapterInsertRequest(
+    /** 0 表示新建漫画 */
+    val comicId: Long,
+    val comicTitle: String = "",
+    val shelfCopy: Boolean = true,
+    val anchor: ChapterNumbering.InsertPoint = ChapterNumbering.InsertPoint.AppendEnd,
+    /** 最终章节标题（例如「第06章 重逢」） */
+    val title: String,
+    /** 最终使用的章节数字序号 */
+    val number: Long,
+    val pages: List<NewChapterPage>,
+    /** 手动改号：章节 ID → (原编号, 新编号) */
+    val renumbers: Map<Long, Pair<Long, Long>> = emptyMap(),
+    /** 预览时的有效目录快照（按 sortOrder,id 升序）：章节 ID + 原标题；事务内不一致则拒绝并要求重新确认 */
+    val expectedChapters: List<Pair<Long, String>> = emptyList(),
+    /** 本次最终页序的内容摘要（同 [ChapterContentDigest]）；用于事务内再次查重 */
+    val contentDigest: String = "",
+)
+
+data class ChapterInsertResult(
+    val comicId: Long,
+    val chapterId: Long,
+    val insertedIndex: Int,
+    val chapterTitle: String,
+    val comicTitle: String,
+    val pageCount: Int,
+)
+
+/** 预览后目标书目录发生变化（章节增删、改号/改名、顺序变化、目标失效）：停止写入并刷新预览。 */
+class ChapterDirectoryChangedException(message: String) : Exception(message)
+
+/** 章节编号范围/重复/同名等可展示给作者的校验失败。 */
+class ChapterValidationException(message: String) : Exception(message)
+
+/** 事务内再次查重发现图片内容与顺序与现有章节完全相同。 */
+class ChapterDuplicateContentException(val existingTitle: String) :
+    Exception("这组图片已在本书中：与「$existingTitle」的图片内容与顺序完全相同")
 
 /**
  * 漫画的全部业务操作：书库 / 个人书架、漫画 / 章节 / 图片管理、章节封面、阅读进度与阅读状态、回收站与存储清理。
@@ -234,11 +282,22 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
     suspend fun getChapter(id: Long): ChapterEntity? = chapterDao.getActiveById(id)
     suspend fun listChapters(comicId: Long): List<ChapterEntity> = chapterDao.getActive(comicId)
 
-    /** 添加一话：自动生成 "第 N 话" 标题，排在该漫画最后。 */
+    /**
+     * 添加一话（原「＋ 添加话 → 空白话」）：排在末尾，序号沿用原书格式与 2.4 节默认规则
+     * （插入位置前一章序号 + 1；全书无编号按目录位置生成），并保证同书编号不重复。
+     */
     suspend fun addChapter(comicId: Long): Long {
         requireAuthor()
         val existing = chapterDao.getActive(comicId)
-        val title = ChapterNaming.nextDefaultTitle(existing.map { it.title })
+        val slots = existing.map { ChapterNumbering.ChapterSlot(it.id, it.title, it.sortOrder) }
+        val style = ChapterNumbering.styleForInsertion(slots, slots.size)
+        val range = ChapterNumbering.computeRange(slots, slots.size)
+        ChapterNumbering.validateDefaultNumber(range)?.let { throw IllegalStateException(it) }
+        val number = range.defaultNumber ?: throw IllegalStateException(ChapterNumbering.NO_AVAILABLE_MSG)
+        ChapterNumbering.firstDuplicateFor(number, slots)?.let { dup ->
+            throw IllegalStateException(ChapterNumbering.duplicateMessage(number, style.unit, dup.title))
+        }
+        val title = ChapterNumbering.renderTitle(style, number, "")
         val now = System.currentTimeMillis()
         return chapterDao.insert(
             ChapterEntity(
@@ -251,10 +310,24 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
         )
     }
 
+    /** 统一校验：带明确编号的章节标题不能与同书其他有效章节的数字编号重复（格式/单位/副标题不能绕过）。 */
+    private suspend fun requireUniqueChapterNumber(comicId: Long, title: String, excludeChapterId: Long?) {
+        val parsed = ChapterNumbering.parseTitle(title) ?: return
+        val dup = chapterDao.getActive(comicId).firstOrNull {
+            it.id != excludeChapterId && ChapterNumbering.numberOrNull(it.title) == parsed.number
+        }
+        if (dup != null) {
+            throw IllegalStateException(ChapterNumbering.duplicateMessage(parsed.number, parsed.unit, dup.title))
+        }
+    }
+
     suspend fun renameChapter(id: Long, title: String) {
         requireAuthor()
         val t = title.trim()
-        if (t.isNotEmpty()) chapterDao.updateTitle(id, t, System.currentTimeMillis())
+        if (t.isEmpty()) return
+        val ch = chapterDao.getActiveById(id) ?: return
+        requireUniqueChapterNumber(ch.comicId, t, excludeChapterId = id)
+        chapterDao.updateTitle(id, t, System.currentTimeMillis())
     }
 
     suspend fun deleteChapter(id: Long) {
@@ -266,6 +339,210 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
         requireAuthor()
         db.withTransaction {
             orderedIds.forEachIndexed { index, id -> chapterDao.updateSortOrder(id, index) }
+        }
+    }
+
+    /**
+     * 3.0：按插入位置保存一话（新建漫画 / 末尾追加 / 中间插入），并在同一事务里应用手动改号。
+     *  - 事务内按 sortOrder,id 重读有效目录，与 [ChapterInsertRequest.expectedChapters] 快照比对；
+     *    目录变化抛 [ChapterDirectoryChangedException]（整笔回滚，调用方刷新预览后重新确认）；
+     *  - 复用 [ChapterNumbering] 校验范围、默认/手填序号、同书唯一与未编号章节同名冲突；
+     *  - 末尾追加 new.sortOrder = 当前最大 sortOrder + 1；中间插入只更新发生位移的章节 sortOrder，
+     *    保留旧章节 ID、页面、封面与阅读状态；
+     *  - 新章节、页面、排序、手动改号全部在同一 Room 事务中提交或回滚；
+     *  - 已写入的正式图片文件由调用方在事务失败时清理（本方法不删除任何图片文件）。
+     */
+    suspend fun insertChapterTransactional(req: ChapterInsertRequest): ChapterInsertResult {
+        requireAuthor()
+        if (req.pages.isEmpty()) throw ChapterValidationException("没有可导入的图片")
+        if (req.pages.map { it.fileName }.toSet().size != req.pages.size) {
+            throw ChapterValidationException("待写入的图片文件名重复")
+        }
+        if (req.number <= 0L) throw ChapterValidationException("章节序号必须是正整数")
+        return db.withTransaction {
+            if (prefs.currentMode != AppMode.AUTHOR) {
+                throw SecurityException("当前为读者模式，请先切换到作者模式")
+            }
+            for (p in req.pages) {
+                val f = imageStore.pageFile(p.fileName)
+                if (!f.exists() || f.length() <= 0L) {
+                    throw ChapterValidationException("待写入的图片文件缺失：${p.originalName.ifBlank { p.fileName }}")
+                }
+            }
+            val now = System.currentTimeMillis()
+            val titleTrim = req.title.trim()
+            if (titleTrim.isEmpty()) throw ChapterValidationException("章节名称不能为空")
+
+            if (req.comicId == 0L) {
+                val comicTitle = req.comicTitle.trim()
+                if (comicTitle.isEmpty()) throw ChapterValidationException("请填写漫画名称")
+                val titleNum = ChapterNumbering.numberOrNull(titleTrim)
+                if (titleNum != null && titleNum != req.number) {
+                    throw ChapterValidationException("章节标题与序号不一致，请重新核对")
+                }
+                val comicId = comicDao.insert(
+                    ComicEntity(
+                        title = comicTitle,
+                        sortOrder = comicDao.maxSortOrder() + 1,
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                )
+                if (req.shelfCopy) comicDao.insertShelf(ShelfMemberEntity(comicId = comicId, addedAt = now))
+                val chapterId = chapterDao.insert(
+                    ChapterEntity(
+                        comicId = comicId,
+                        title = titleTrim,
+                        sortOrder = 0,
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                )
+                req.pages.forEachIndexed { order, p ->
+                    pageDao.insert(
+                        PageEntity(
+                            chapterId = chapterId,
+                            fileName = p.fileName,
+                            originalName = p.originalName,
+                            width = p.width.coerceAtLeast(1),
+                            height = p.height.coerceAtLeast(1),
+                            sortOrder = order,
+                        )
+                    )
+                }
+                return@withTransaction ChapterInsertResult(
+                    comicId = comicId,
+                    chapterId = chapterId,
+                    insertedIndex = 0,
+                    chapterTitle = titleTrim,
+                    comicTitle = comicTitle,
+                    pageCount = req.pages.size,
+                )
+            }
+
+            val comic = comicDao.getActiveById(req.comicId)
+                ?: throw ChapterDirectoryChangedException("要导入的目标漫画已不存在或已移入回收站，请重新选择")
+            val fresh = chapterDao.getActive(req.comicId)
+            val actualSnapshot = fresh.map { it.id to it.title }
+            if (actualSnapshot != req.expectedChapters) {
+                throw ChapterDirectoryChangedException("目标书目录在预览后发生了变化，请核对最新目录后重新确认")
+            }
+            val index = ChapterNumbering.resolveInsertIndex(
+                fresh.map { ChapterNumbering.ChapterSlot(it.id, it.title, it.sortOrder) },
+                req.anchor,
+            ) ?: throw ChapterDirectoryChangedException("插入位置对应的章节已不存在，请重新选择插入位置")
+
+            // 模拟应用作者的手动改号（只替换开头明确编号，保留副标题；不改其它记录）
+            val effectiveTitles = LinkedHashMap<Long, String>()
+            fresh.forEach { effectiveTitles[it.id] = it.title }
+            for ((id, pair) in req.renumbers) {
+                val (orig, newNum) = pair
+                val ch = fresh.firstOrNull { it.id == id }
+                    ?: throw ChapterDirectoryChangedException("要改号的章节已不存在，请重新确认")
+                val curParsed = ChapterNumbering.parseTitle(ch.title)
+                    ?: throw ChapterValidationException("章节「${ch.title}」没有明确编号，无法改号")
+                if (curParsed.number != orig) {
+                    throw ChapterDirectoryChangedException("章节「${ch.title}」的编号已变化，请重新确认")
+                }
+                if (newNum <= 0L) throw ChapterValidationException("章节序号必须是正整数")
+                val nt = ChapterNumbering.replaceNumber(ch.title, newNum)
+                    ?: throw ChapterValidationException("章节「${ch.title}」无法改号")
+                effectiveTitles[id] = nt
+            }
+            val slots = fresh.map { ChapterNumbering.ChapterSlot(it.id, effectiveTitles[it.id] ?: it.title, it.sortOrder) }
+            val style = ChapterNumbering.styleForInsertion(slots, index)
+
+            // 手动改号后的编号不能与其他有效章节（含未改号章节）重复
+            for (id in req.renumbers.keys) {
+                val slot = slots.first { it.id == id }
+                val num = slot.number ?: continue
+                val other = slots.firstOrNull { it.id != id && it.number == num }
+                if (other != null) {
+                    throw ChapterValidationException(ChapterNumbering.duplicateMessage(num, style.unit, other.title))
+                }
+            }
+            // 新章节序号：范围 + 同书唯一
+            val range = ChapterNumbering.computeRange(slots, index)
+            ChapterNumbering.validateNumberInRange(req.number, range)?.let { throw ChapterValidationException(it) }
+            ChapterNumbering.firstDuplicateFor(req.number, slots)?.let { dup ->
+                throw ChapterValidationException(ChapterNumbering.duplicateMessage(req.number, style.unit, dup.title))
+            }
+            val titleNum = ChapterNumbering.numberOrNull(titleTrim)
+            if (titleNum != null && titleNum != req.number) {
+                throw ChapterValidationException("章节标题与序号不一致，请重新核对")
+            }
+
+            // 事务内再次查重：内容与顺序完全相同 → 不重复写入
+            if (req.contentDigest.isNotEmpty()) {
+                for (ch in fresh) {
+                    val oldPages = pageDao.getActive(ch.id)
+                    if (oldPages.size != req.pages.size || oldPages.isEmpty()) continue
+                    val hashes = oldPages.map { p ->
+                        imageStore.sha256Hex(imageStore.pageFile(p.fileName)) ?: "missing:${p.fileName}"
+                    }
+                    if (ChapterContentDigest.combine(hashes) == req.contentDigest) {
+                        throw ChapterDuplicateContentException(ch.title)
+                    }
+                }
+            }
+            // 未编号章节同名但内容不同：要求修改话名
+            if (titleNum == null) {
+                val sameName = slots.firstOrNull { it.title == titleTrim && it.number == null && it.id != -1L }
+                if (sameName != null) {
+                    throw ChapterValidationException("已存在同名章节「${titleTrim}」但内容不同，请修改话名")
+                }
+            }
+
+            // 目录排序：末尾追加取 max+1；中间插入只更新发生位移的章节
+            val isAppend = req.anchor is ChapterNumbering.InsertPoint.AppendEnd || index == slots.size
+            val insertedIndex: Int
+            val newSort: Int
+            if (isAppend) {
+                val maxSort = fresh.maxOfOrNull { it.sortOrder } ?: -1
+                newSort = if (maxSort == Int.MAX_VALUE) Int.MAX_VALUE else maxSort + 1
+                insertedIndex = slots.size
+            } else {
+                fresh.forEachIndexed { i, ch ->
+                    val target = if (i < index) i else i + 1
+                    if (ch.sortOrder != target) chapterDao.updateSortOrder(ch.id, target)
+                }
+                newSort = index
+                insertedIndex = index
+            }
+            // 只更新明确改号的记录（标题已变化）
+            fresh.forEach { ch ->
+                val nt = effectiveTitles[ch.id] ?: ch.title
+                if (nt != ch.title) chapterDao.updateTitle(ch.id, nt, now)
+            }
+            val chapterId = chapterDao.insert(
+                ChapterEntity(
+                    comicId = req.comicId,
+                    title = titleTrim,
+                    sortOrder = newSort,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            )
+            req.pages.forEachIndexed { order, p ->
+                pageDao.insert(
+                    PageEntity(
+                        chapterId = chapterId,
+                        fileName = p.fileName,
+                        originalName = p.originalName,
+                        width = p.width.coerceAtLeast(1),
+                        height = p.height.coerceAtLeast(1),
+                        sortOrder = order,
+                    )
+                )
+            }
+            return@withTransaction ChapterInsertResult(
+                comicId = req.comicId,
+                chapterId = chapterId,
+                insertedIndex = insertedIndex,
+                chapterTitle = titleTrim,
+                comicTitle = comic.title,
+                pageCount = req.pages.size,
+            )
         }
     }
 
@@ -371,6 +648,9 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
         }
         val validRemoved = removedIds.filter { it in existingById.keys && it !in seenIds }
         val trimmedTitle = title.trim()
+        if (trimmedTitle.isNotEmpty()) {
+            requireUniqueChapterNumber(chapter.comicId, trimmedTitle, excludeChapterId = chapterId)
+        }
 
         // ---- 提交前生成新封面文件（失败不影响数据库） ----
         var newShelfCover: String? = null
@@ -405,7 +685,10 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
                     ?: throw IllegalStateException("章节不存在或已被删除，无法保存")
                 if (ch.comicId != chapter.comicId) throw IllegalStateException("章节归属已变化，无法保存")
                 val now = System.currentTimeMillis()
-                if (trimmedTitle.isNotEmpty()) chapterDao.updateTitle(chapterId, trimmedTitle, now)
+                if (trimmedTitle.isNotEmpty()) {
+                    requireUniqueChapterNumber(ch.comicId, trimmedTitle, excludeChapterId = chapterId)
+                    chapterDao.updateTitle(chapterId, trimmedTitle, now)
+                }
                 items.forEachIndexed { index, d ->
                     if (d.id == 0L) {
                         pageDao.insert(
@@ -628,6 +911,23 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
 
     suspend fun restoreChapter(id: Long) {
         requireAuthor()
+        val ch = chapterDao.getAnyById(id) ?: return
+        // 回收站章节恢复时重新检查编号冲突，避免恢复后同书出现重号
+        if (ch.deletedAt != null) {
+            val parsed = ChapterNumbering.parseTitle(ch.title)
+            if (parsed != null) {
+                val dup = chapterDao.getActive(ch.comicId).firstOrNull {
+                    it.id != id && ChapterNumbering.numberOrNull(it.title) == parsed.number
+                }
+                if (dup != null) {
+                    throw IllegalStateException(
+                        "恢复「${ch.title}」会造成章节序号重复：" +
+                            ChapterNumbering.duplicateMessage(parsed.number, parsed.unit, dup.title) +
+                            "。请先修改已有章节序号再恢复。"
+                    )
+                }
+            }
+        }
         chapterDao.restore(id)
     }
 

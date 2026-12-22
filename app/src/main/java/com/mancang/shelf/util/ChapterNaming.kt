@@ -77,8 +77,13 @@ object ChapterNaming {
      * 这样删掉中间几话后再添加也不会和现有话数重名。
      */
     fun nextDefaultTitle(existingTitles: Collection<String>): String {
-        val maxParsed = existingTitles.mapNotNull { parseDefaultNumber(it) }.maxOrNull() ?: 0
-        val number = maxOf(maxParsed, existingTitles.size) + 1
+        // 3.0：除默认「第N话」外，也识别带样式 / 副标题的明确编号（如「第09话 夜行」「第十二话·约定」），
+        // 避免新加话与旧编号重复；仍保留「章节数兜底」的历史行为。
+        val maxParsed = existingTitles.mapNotNull { title ->
+            parseDefaultNumber(title) ?: ChapterNumbering.numberOrNull(title)?.takeIf { it in 1..Int.MAX_VALUE }?.toInt()
+        }.maxOrNull() ?: 0
+        val base = maxOf(maxParsed, existingTitles.size)
+        val number = if (base < Int.MAX_VALUE) base + 1 else base
         return defaultTitle(number)
     }
 }

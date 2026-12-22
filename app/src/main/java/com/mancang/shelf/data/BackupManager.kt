@@ -478,6 +478,23 @@ class BackupManager(private val repo: LibraryRepository) {
             }
             val thumbsEstimate = pagesBytes / 5
             val writeBytes = pagesBytes + coverBytes + thumbsEstimate
+            // 3.0：恢复后同一本书不能出现重复章节序号（按数字值比较，含不同格式/补零/中文数字）
+            val numberConflicts = ArrayList<String>()
+            for (c in manifest.comics) {
+                val seenNumbers = HashMap<Long, String>()
+                for (ch in c.chapters) {
+                    val parsed = com.mancang.shelf.util.ChapterNumbering.parseTitle(ch.title) ?: continue
+                    val prev = seenNumbers[parsed.number]
+                    if (prev != null) {
+                        numberConflicts.add(
+                            "《${c.title}》：原来的「$prev」与「${ch.title}」都是" +
+                                com.mancang.shelf.util.ChapterNumbering.duplicateMessage(parsed.number, parsed.unit, prev)
+                        )
+                    } else {
+                        seenNumbers[parsed.number] = ch.title
+                    }
+                }
+            }
             val base = InspectResult(
                 schema = schema, exportedAt = manifest.exportedAt, zipBytes = zipBytes, extractedBytes = extracted,
                 writeBytes = writeBytes, safetyBytes = SAFETY_MARGIN_BYTES,
@@ -488,6 +505,12 @@ class BackupManager(private val repo: LibraryRepository) {
                 return@use base.copy(
                     fatal = "备份包缺少以下文件，已阻止恢复（书库没有改动）：\n" + missing.take(8).joinToString("\n") +
                         if (missing.size > 8) "\n… 共 ${missing.size} 项" else "",
+                )
+            }
+            if (numberConflicts.isNotEmpty()) {
+                return@use base.copy(
+                    fatal = "备份包中存在同一本书的重复章节序号，已阻止恢复（书库没有改动）。请先在来源书库改正章节序号并重新导出备份：\n" +
+                        numberConflicts.take(8).joinToString("\n") + if (numberConflicts.size > 8) "\n… 共 ${numberConflicts.size} 项" else "",
                 )
             }
 

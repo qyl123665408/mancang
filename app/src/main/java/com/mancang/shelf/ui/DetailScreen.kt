@@ -116,6 +116,8 @@ fun DetailScreen(
     onAppendFolder: (comicId: Long) -> Unit,
     onAppendZip: (comicId: Long) -> Unit,
     onEditComic: (comicId: Long) -> Unit,
+    onInsertImages: (comicId: Long, anchor: com.mancang.shelf.util.ChapterNumbering.InsertPoint?, locked: Boolean) -> Unit = { _, _, _ -> },
+    onInsertZip: (comicId: Long, anchor: com.mancang.shelf.util.ChapterNumbering.InsertPoint?, locked: Boolean) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -150,6 +152,8 @@ fun DetailScreen(
     var showFullImage by remember { mutableStateOf(false) }
     var topMenuOpen by remember { mutableStateOf(false) }
     var appendMenuOpen by remember { mutableStateOf(false) }
+    var addChapterMenuOpen by remember { mutableStateOf(false) }
+    var insertSourceAnchor by remember { mutableStateOf<Pair<Long, com.mancang.shelf.util.ChapterNumbering.InsertPoint>?>(null) }
     var chapterMenuFor by remember { mutableStateOf<ChapterWithInfo?>(null) }
     var renameFor by remember { mutableStateOf<ChapterWithInfo?>(null) }
     var deleteChapterFor by remember { mutableStateOf<ChapterWithInfo?>(null) }
@@ -468,13 +472,7 @@ fun DetailScreen(
                                 if (isAuthor) {
                                     Spacer(Modifier.width(4.dp))
                                     TextButton(
-                                        onClick = {
-                                            scope.launch {
-                                                runCatching { repo.addChapter(comicId) }
-                                                    .onSuccess { newId -> onOpenChapter(newId) }
-                                                    .onFailure { toast("添加失败：${it.message ?: "未知错误"}") }
-                                            }
-                                        },
+                                        onClick = { addChapterMenuOpen = true },
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                                     ) { Text("＋ 添加话", style = MaterialTheme.typography.labelMedium) }
                                 }
@@ -636,6 +634,52 @@ fun DetailScreen(
         )
     }
 
+    // ---------- 作者：「＋ 添加话」──────────
+    if (addChapterMenuOpen && card != null) {
+        ActionSheet(
+            title = "添加一话",
+            actions = listOf(
+                SheetAction("新建空白话（末尾，稍后编辑图片）") {
+                    addChapterMenuOpen = false
+                    scope.launch {
+                        runCatching { repo.addChapter(comicId) }
+                            .onSuccess { newId -> onOpenChapter(newId) }
+                            .onFailure { toast("添加失败：${it.message ?: "未知错误"}") }
+                    }
+                },
+                SheetAction("从图片新建一话（可选末尾或中间插入）") {
+                    addChapterMenuOpen = false
+                    onInsertImages(comicId, null, false)
+                },
+                SheetAction("从单话 ZIP / CBZ 新建一话（可选末尾或中间插入）") {
+                    addChapterMenuOpen = false
+                    onInsertZip(comicId, null, false)
+                },
+            ),
+            onDismiss = { addChapterMenuOpen = false },
+        )
+    }
+
+    // ---------- 作者：章节菜单「在此话前 / 后插入」→ 选择图片来源 ----------
+    insertSourceAnchor?.let { (chapterId, anchor) ->
+        val title = chapterMenuFor?.chapter?.title ?: chapters.firstOrNull { it.chapter.id == chapterId }?.chapter?.title ?: "章节"
+        val posText = if (anchor is com.mancang.shelf.util.ChapterNumbering.InsertPoint.Before) "「$title」之前" else "「$title」之后"
+        ActionSheet(
+            title = "在 $posText 插入新话",
+            actions = listOf(
+                SheetAction("从相册 / 文件选择图片") {
+                    insertSourceAnchor = null
+                    onInsertImages(comicId, anchor, true)
+                },
+                SheetAction("选择单话 ZIP / CBZ 压缩包") {
+                    insertSourceAnchor = null
+                    onInsertZip(comicId, anchor, true)
+                },
+            ),
+            onDismiss = { insertSourceAnchor = null },
+        )
+    }
+
     // ---------- 作者：章节行末菜单 ----------
     chapterMenuFor?.let { c ->
         ActionSheet(
@@ -643,6 +687,14 @@ fun DetailScreen(
             actions = listOf(
                 SheetAction("编辑章节与图片") { onOpenChapter(c.chapter.id) },
                 SheetAction("设置章节封面…") { onOpenChapterCover(c.chapter.id) },
+                SheetAction("在此话前插入…") {
+                    insertSourceAnchor = c.chapter.id to com.mancang.shelf.util.ChapterNumbering.InsertPoint.Before(c.chapter.id)
+                    chapterMenuFor = null
+                },
+                SheetAction("在此话后插入…") {
+                    insertSourceAnchor = c.chapter.id to com.mancang.shelf.util.ChapterNumbering.InsertPoint.After(c.chapter.id)
+                    chapterMenuFor = null
+                },
                 SheetAction("重命名") { renameFor = c },
                 SheetAction("删除这一话", destructive = true) { deleteChapterFor = c },
             ),

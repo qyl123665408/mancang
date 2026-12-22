@@ -141,8 +141,9 @@ fun TrashScreen(
                         subtitle = "《${ch.comicTitle}》 · 删除于 ${Format.dateTime(ch.deletedAt)} · 剩余 ${Format.trashDaysLeft(ch.deletedAt)} 天",
                         onRestore = {
                             scope.launch {
-                                repo.restoreChapter(ch.id)
-                                snackbarHostState.showSnackbar("已恢复章节「${ch.title}」")
+                                runCatching { repo.restoreChapter(ch.id) }
+                                    .onSuccess { snackbarHostState.showSnackbar("已恢复章节「${ch.title}」") }
+                                    .onFailure { snackbarHostState.showSnackbar("无法恢复：${it.message ?: "章节序号冲突"}") }
                             }
                         },
                         onPurge = { purgeTarget = TrashTarget.Chapter(ch.id, "「${ch.title}」") },
