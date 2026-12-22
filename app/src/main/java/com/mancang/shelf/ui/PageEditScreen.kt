@@ -83,6 +83,7 @@ import sh.calvin.reorderable.rememberReorderableLazyGridState
  * 章节图片管理（编辑某一话）：
  *  - 顶部可修改章节标题，右上角「保存」才真正写入；
  *  - 3 列网格展示本话所有图片，长按拖动调整顺序；
+ *  - 「添加图片」从系统选择器多选图片；「从 ZIP 导入本章」直接选一个 ZIP / CBZ（一话一个包）导入整包图片；
  *  - 单击图片弹出操作：预览 / 在前面插入 / 在后面插入 / 替换 / 设为封面 / 删除；
  *  - 支持批量选择删除、按文件名自然排序、反转顺序、整话预览；
  *  - 有未保存修改时返回会先确认，放弃时自动清理本次新导入的文件。
@@ -138,6 +139,10 @@ fun PageEditScreen(
             }
         }
     }
+    // 单话 ZIP / CBZ 导入：一话一个包，把整包图片追加到当前草稿
+    val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importZip(uri)
+    }
     // 单张替换
     var pendingReplaceUid by remember { mutableStateOf<Long?>(null) }
     val replacePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -156,6 +161,11 @@ fun PageEditScreen(
     fun launchPick(pending: PendingInsert) {
         pendingInsert = pending
         multiPicker.launch(arrayOf("image/*"))
+    }
+
+    fun launchZipPick() {
+        if (vm.saving || vm.busy) return
+        zipPicker.launch(arrayOf("application/zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/octet-stream", "*/*"))
     }
 
     fun exitOrConfirm() {
@@ -307,6 +317,10 @@ fun PageEditScreen(
                         )
                         if (!selecting) {
                             TextButton(
+                                onClick = { launchZipPick() },
+                                enabled = !vm.saving && !vm.busy,
+                            ) { Text("从 ZIP 导入") }
+                            TextButton(
                                 onClick = {
                                     selecting = true
                                     selected = emptySet()
@@ -325,16 +339,24 @@ fun PageEditScreen(
                             Text("这一话还没有图片", style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "点下面的「添加图片」批量选择图片；\n支持多选，导入后可以长按拖动调整顺序",
+                                "点下面的「添加图片」批量选择图片，或「从 ZIP 导入本章」直接导入一话一个包；\n支持多选，导入后可以长按拖动调整顺序",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                             )
                             Spacer(Modifier.height(20.dp))
-                            Button(onClick = { launchPick(PendingInsert.None) }) {
-                                Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("添加图片")
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Button(onClick = { launchPick(PendingInsert.None) }, enabled = !vm.saving && !vm.busy) {
+                                    Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("添加图片")
+                                }
+                                OutlinedButton(onClick = { launchZipPick() }, enabled = !vm.saving && !vm.busy) {
+                                    Text("从 ZIP 导入本章")
+                                }
                             }
                         }
                     } else {

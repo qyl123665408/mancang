@@ -139,4 +139,14 @@ object ImportRules {
 
     /** 统计夹在 ZIP 各条目路径里的层级：1 = 根目录文件，2 = 章节目录里的文件，>2 = 多层目录。 */
     fun depthOf(normalizedPath: String): Int = normalizedPath.count { it == '/' } + 1
+
+    /**
+     * 单话 ZIP 导入时统计包含图片的顶层文件夹名（根目录散图不计；隐藏目录与 __MACOSX 忽略）。
+     * 结果超过 1 个说明压缩包里像是多话合集，单话导入应拒绝并提示走批量追加。
+     */
+    fun topLevelImageFolders(normalizedPaths: List<String>): List<String> =
+        normalizedPaths.map { it.split('/') }
+            .filter { parts -> parts.size >= 2 && parts.none { isHidden(it) || it == "__MACOSX" } }
+            .map { it[0] }
+            .distinct()
 }

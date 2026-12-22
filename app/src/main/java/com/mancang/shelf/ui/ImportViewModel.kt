@@ -152,6 +152,9 @@ class ImportViewModel(
     fun scanAppendFolder(comicId: Long, uri: Uri) = scanAppend(comicId) { importer.scanFolder(uri) }
     fun scanAppendZip(comicId: Long, uri: Uri, displayName: String?) = scanAppend(comicId) { importer.scanZip(uri, displayName) }
 
+    /** 追加章节：一次选多个 ZIP / CBZ，合并成一个追加预览（单话散图包仍以包名作话名）。 */
+    fun scanAppendZips(comicId: Long, uris: List<Uri>) = scanAppend(comicId) { importer.scanZipMultiple(uris) }
+
     private fun scanAppend(comicId: Long, block: suspend () -> ScanResult) {
         cancelWork(keepJob = false)
         discardPreviewScan()
@@ -347,7 +350,7 @@ class ImportViewModel(
                     title = c.name.trim(),
                     pages = ordered.map { idx ->
                         val p = c.pages[idx]
-                        ImportJobPage(p.sourceId, p.name, p.ext, p.size, p.width, p.height)
+                        ImportJobPage(p.sourceId, p.name, p.ext, p.size, p.width, p.height, p.archiveIndex)
                     },
                 )
             }

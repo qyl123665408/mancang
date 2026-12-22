@@ -39,6 +39,8 @@ data class ScanPage(
     val error: String? = null,
     /** ZIP 候选封面 / 详情图在扫描时解出的本地预览文件（仅用于预览界面显示，取消预览或导入完成后随临时目录删除） */
     val previewPath: String? = null,
+    /** 多压缩包合并追加时本页所属压缩包在 ScanResult.archives 中的下标；单来源扫描始终为 0 */
+    val archiveIndex: Int = 0,
 ) {
     val valid: Boolean get() = error == null
 }
@@ -69,6 +71,16 @@ data class ScanResult(
     val fatal: String? = null,
     /** ZIP 扫描时创建的临时目录（取消预览时删除） */
     val scanDir: String? = null,
+    /** 多 ZIP 合并扫描（追加章节时一次选多个压缩包）时各个临时压缩包的绝对路径，按 ScanPage.archiveIndex 索引；空表示单来源（见 sourceRef） */
+    val archives: List<String> = emptyList(),
+)
+
+/** 单话编辑页「从 ZIP 导入本章」的提取结果：pages 已写入 library 并生成缩略图；fatal 非空表示整包被拒绝。 */
+data class ChapterZipExtractResult(
+    val pages: List<ImageStore.ImportedPage> = emptyList(),
+    val failed: List<String> = emptyList(),
+    val skippedUnsupported: List<String> = emptyList(),
+    val fatal: String? = null,
 )
 
 // ==================== 导入任务（可中断、可续、可丢弃） ====================
@@ -81,6 +93,8 @@ data class ImportJobPage(
     val size: Long = 0L,
     val width: Int = 0,
     val height: Int = 0,
+    /** 多 ZIP 合并追加时本页所属压缩包在 ImportJob.archives 中的下标；旧任务缺省为 0 */
+    val archiveIndex: Int = 0,
 )
 
 @Serializable
@@ -104,7 +118,7 @@ data class ImportJobChapter(
 data class ImportJob(
     val id: String,
     val kind: String,
-    /** FOLDER：tree Uri 字符串；ZIP：任务目录内 source.zip 的文件名 */
+    /** FOLDER：tree Uri 字符串；ZIP：任务目录内 source.zip（或多 ZIP 合并追加时 archives 的第一个）的文件名 */
     val sourceRef: String,
     val sourceName: String,
     /** new：新建漫画；append：追加到已有漫画 */
@@ -113,6 +127,8 @@ data class ImportJob(
     val title: String = "",
     val description: String = "",
     val shelfCopy: Boolean = true,
+    /** 多 ZIP 合并追加：任务目录内各个压缩包的相对文件名（按页 archiveIndex 索引）；空表示单压缩包（见 sourceRef） */
+    val archives: List<String> = emptyList(),
     val coverSourceId: String? = null,
     val coverExt: String? = null,
     val detailSourceId: String? = null,
@@ -641,6 +657,190 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
         }
     }
 
+    /**
+     * 单话编辑页：从 ZIP / CBZ 提取图片到当前章节草稿（写入 library 并生成缩略图，不写数据库）。
+     *  - 允许包内根目录散图或单一文件夹（含多层子目录）下的图片，按完整路径自然排序后全部导入；
+     *  - 图片分布在多个顶层文件夹时视为多话合集，拒绝并提示到作品详情页用「批量追加章节」；
+     *  - 损坏 / 加密 / 嵌套压缩包 / 不安全路径 / 备份包 / 超限 / 空间不足都在写入任何图片前返回 fatal。
+     */
+    suspend fun extractChapterZip(uri: Uri, displayNameIn: String? = null): ChapterZipExtractResult = withContext(Dispatchers.IO) {
+        val tmpDir = File(imageStore.importJobsDir, "chapter_" + uuid16()).apply { mkdirs() }
+        val zipFile = File(tmpDir, "source.zip")
+        try {
+            try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    zipFile.outputStream().use { out -> input.copyTo(out) }
+                } ?: return@withContext ChapterZipExtractResult(fatal = "无法读取所选压缩包")
+            } catch (e: Exception) {
+                return@withContext ChapterZipExtractResult(fatal = "无法读取所选压缩包：${e.message ?: "未知错误"}")
+            }
+            if (zipFile.length() <= 0L) return@withContext ChapterZipExtractResult(fatal = "所选压缩包是空文件")
+            val zip = try {
+                ZipFile(zipFile)
+            } catch (e: Exception) {
+                return@withContext ChapterZipExtractResult(fatal = "无法打开压缩包（不是有效的 ZIP / CBZ，或文件已损坏）")
+            }
+            zip.use { z ->
+                val rawEntries = try {
+                    z.entries().toList().filter { !it.isDirectory }
+                } catch (e: Exception) {
+                    return@withContext ChapterZipExtractResult(fatal = "压缩包已损坏，无法读取条目列表")
+                }
+                if (rawEntries.isEmpty()) return@withContext ChapterZipExtractResult(fatal = "压缩包里没有文件")
+                if (rawEntries.size > MAX_ENTRIES) {
+                    return@withContext ChapterZipExtractResult(fatal = "压缩包文件数量过多（${rawEntries.size} 个，最多 $MAX_ENTRIES 个）")
+                }
+                val entries = ArrayList<Pair<java.util.zip.ZipEntry, String>>()
+                val seen = HashSet<String>()
+                for (e in rawEntries) {
+                    val norm = ImportRules.normalizeZipPath(e.name)
+                        ?: return@withContext ChapterZipExtractResult(fatal = "压缩包包含不安全的路径（绝对路径或 ..）：${e.name}，已停止导入")
+                    if (!seen.add(norm)) return@withContext ChapterZipExtractResult(fatal = "压缩包中存在重名条目：$norm，请重新打包后再导入")
+                    if (e.size > MAX_ENTRY_BYTES) return@withContext ChapterZipExtractResult(fatal = "压缩包里单个文件过大（$norm），无法导入")
+                    entries.add(e to norm)
+                }
+                // 漫藏备份识别
+                if (z.getEntry(BackupManifest.MANIFEST_NAME) != null) {
+                    val isBackup = runCatching {
+                        z.getInputStream(z.getEntry(BackupManifest.MANIFEST_NAME)!!).use { input ->
+                            val text = input.readNBytes(64 * 1024).toString(Charsets.UTF_8)
+                            lenient.parseToJsonElement(text).let { el ->
+                                val obj = el as? kotlinx.serialization.json.JsonObject
+                                (obj?.get("app") as? kotlinx.serialization.json.JsonPrimitive)?.content == BackupManifest.APP_ID
+                            }
+                        }
+                    }.getOrDefault(false)
+                    if (isBackup) {
+                        return@withContext ChapterZipExtractResult(fatal = "这是漫藏导出的备份文件，不是漫画压缩包。请前往「我的 → 数据管理 → 从备份恢复」")
+                    }
+                }
+                entries.firstOrNull {
+                    ImportRules.isNestedArchive(ImportRules.baseNameOf(it.second.substringAfterLast('/'))) ||
+                        ImportRules.extOf(it.second) in ImportRules.ARCHIVE_EXTS
+                }?.let {
+                    return@withContext ChapterZipExtractResult(fatal = "压缩包里包含其他压缩包或分卷（${it.second}），不支持嵌套 / 分卷压缩包，请先解压后再导入")
+                }
+                // 章节视角：包内所有支持的图片都算本话候选（封面.jpg 等命名在这里也是普通图片）
+                val images = ArrayList<Pair<java.util.zip.ZipEntry, String>>()
+                val skippedUnsupported = ArrayList<String>()
+                for ((entry, norm) in entries) {
+                    val segs = norm.split('/')
+                    if (segs.any { ImportRules.isHidden(it) || it == "__MACOSX" }) continue
+                    val base = segs.last()
+                    if (ImportRules.isIgnorableSystem(base)) continue
+                    when (ImportRules.classifyChapterFile(base)) {
+                        ImportRules.FileRole.IMAGE -> images.add(entry to norm)
+                        ImportRules.FileRole.UNSUPPORTED_IMAGE -> skippedUnsupported.add(base)
+                        else -> {}
+                    }
+                }
+                val folders = ImportRules.topLevelImageFolders(images.map { it.second })
+                if (folders.size > 1) {
+                    return@withContext ChapterZipExtractResult(
+                        fatal = "这个压缩包里包含多个文件夹（${folders.take(3).joinToString("、")}${if (folders.size > 3) " 等" else ""}），可能是多话合集；请到作品详情页用「批量追加章节 → 从 ZIP / CBZ 追加章节」整包导入"
+                    )
+                }
+                if (images.isEmpty()) {
+                    return@withContext ChapterZipExtractResult(fatal = "压缩包里没有找到可用的图片（支持 JPG / PNG / 静态 WebP）")
+                }
+                // 加密探测：读取第一张图片的第一个字节
+                try {
+                    z.getInputStream(images.first().first).use { it.read() }
+                } catch (e: java.util.zip.ZipException) {
+                    return@withContext ChapterZipExtractResult(fatal = "压缩包已加密或已损坏，无法读取（${images.first().second}）。请解密或重新打包后再导入")
+                }
+                val totalBytes = images.sumOf { it.first.size.coerceAtLeast(0L) }
+                val usable = imageStore.libraryDir.parentFile?.usableSpace ?: 0L
+                if (usable > 0L && usable < totalBytes + 32L * 1024 * 1024) {
+                    return@withContext ChapterZipExtractResult(
+                        fatal = "存储空间不足，无法导入这个压缩包（需要约 ${BackupManager.formatBytes(totalBytes)}，可用 ${BackupManager.formatBytes(usable)}）"
+                    )
+                }
+                images.sortWith { a, b -> NaturalOrder.compare(a.second, b.second) }
+                val imported = ArrayList<ImageStore.ImportedPage>()
+                val failed = ArrayList<String>()
+                for ((entry, norm) in images) {
+                    val base = norm.substringAfterLast('/')
+                    val ext = ImportRules.extOf(base).let { if (it == "jpeg") "jpg" else it }
+                    val page = try {
+                        z.getInputStream(entry).use { input -> imageStore.importFromStream(input, ext, base) }
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (page != null) imported.add(page) else failed.add("$base（无法解码或不是有效的图片）")
+                }
+                if (imported.isEmpty()) {
+                    return@withContext ChapterZipExtractResult(
+                        fatal = "没有导入任何图片：" + failed.take(5).joinToString("；")
+                    )
+                }
+                ChapterZipExtractResult(pages = imported, failed = failed, skippedUnsupported = skippedUnsupported)
+            }
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    /**
+     * 追加章节时一次选择多个 ZIP / CBZ：逐个按 [scanZipFile] 的规则扫描后合并成一份追加预览。
+     *  - 单话散图压缩包仍以包名作为话名（每个包一话）；带章节文件夹的压缩包保留其章节；
+     *  - 任一压缩包损坏 / 加密 / 嵌套 / 路径不安全等致命问题会整体拒绝，并指出具体是哪个包；
+     *  - 合并后的临时目录含 source_0.zip、source_1.zip…，提交任务时随目录一起保留。
+     */
+    suspend fun scanZipMultiple(uris: List<Uri>): ScanResult = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext ScanResult(ImportKind.ZIP, "", "多个压缩包", "", fatal = "没有选择压缩包")
+        if (uris.size == 1) return@withContext scanZip(uris[0], null)
+        val scanDir = File(imageStore.importJobsDir, "scan_" + uuid16()).apply { mkdirs() }
+        fun fail(msg: String): ScanResult {
+            scanDir.deleteRecursively()
+            return ScanResult(ImportKind.ZIP, "", "多个压缩包", "", fatal = msg)
+        }
+        val archives = ArrayList<String>()
+        val names = ArrayList<String>()
+        val chapters = ArrayList<ScanChapter>()
+        val issues = ArrayList<String>()
+        for ((i, uri) in uris.withIndex()) {
+            val displayName = queryDisplayName(uri)?.takeIf { it.isNotBlank() } ?: "漫画${i + 1}.zip"
+            val stem = ImportRules.stripExt(displayName).ifBlank { "漫画${i + 1}" }
+            val dest = File(scanDir, "source_$i.zip")
+            try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { out -> input.copyTo(out) }
+                } ?: return@withContext fail("无法读取压缩包「$displayName」")
+            } catch (e: Exception) {
+                return@withContext fail("无法读取压缩包「$displayName」：${e.message ?: "未知错误"}")
+            }
+            if (dest.length() <= 0L) return@withContext fail("压缩包「$displayName」是空文件")
+            val one = scanZipFile(dest, stem, displayName, scanDir)
+            if (one.isMancangBackup) {
+                return@withContext fail("「$displayName」是漫藏导出的备份文件，不是漫画压缩包。请前往「我的 → 数据管理 → 从备份恢复」")
+            }
+            if (one.fatal != null) return@withContext fail("「$displayName」：${one.fatal}")
+            if (one.chapters.isEmpty()) return@withContext fail("「$displayName」里没有可导入的章节")
+            archives.add(dest.absolutePath)
+            names.add(displayName)
+            one.issues.forEach { issues.add("「$displayName」$it") }
+            for (ch in one.chapters) {
+                chapters.add(ch.copy(pages = ch.pages.map { p -> p.copy(archiveIndex = i) }))
+            }
+        }
+        val dupNames = ImportRules.duplicateChapterNames(chapters.map { it.name })
+        if (dupNames.isNotEmpty()) {
+            issues.add("所选压缩包里存在重复章节名：${dupNames.joinToString("、")}，请在预览里改名或取消勾选其中一话")
+        }
+        val label = if (names.size <= 3) names.joinToString("、") else names.take(3).joinToString("、") + " 等 ${names.size} 个压缩包"
+        ScanResult(
+            kind = ImportKind.ZIP,
+            sourceRef = archives.first(),
+            sourceName = label,
+            title = label,
+            chapters = chapters,
+            issues = issues,
+            scanDir = scanDir.absolutePath,
+            archives = archives,
+        )
+    }
+
     private fun decodeUtf8Strict(bytes: ByteArray): String? = try {
         val decoder = Charsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
@@ -695,24 +895,29 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             imageStore.sha256Hex(imageStore.pageFile(fileName)) ?: "missing:$fileName"
         }
         val srcDigest = HashMap<String, String>()
-        var zip: ZipFile? = null
-        fun openZip(): ZipFile? {
-            if (scan.kind != ImportKind.ZIP) return null
-            if (zip == null) zip = runCatching { ZipFile(scan.sourceRef) }.getOrNull()
-            return zip
+        val openZips = HashMap<Int, ZipFile?>()
+        fun zipFor(archiveIndex: Int): ZipFile? = openZips.getOrPut(archiveIndex) {
+            if (scan.kind != ImportKind.ZIP) null
+            else runCatching {
+                val path = if (scan.archives.isNotEmpty()) scan.archives.getOrNull(archiveIndex) else scan.sourceRef
+                if (path == null) null else ZipFile(path)
+            }.getOrNull()
         }
-        fun sourceHash(sourceId: String): String = srcDigest.getOrPut(sourceId) {
-            try {
-                when (scan.kind) {
-                    ImportKind.FOLDER -> context.contentResolver.openInputStream(Uri.parse(sourceId))?.use { sha256Of(it) } ?: "unreadable"
-                    ImportKind.ZIP -> {
-                        val z = openZip()
-                        val e = z?.getEntry(sourceId)
-                        if (z == null || e == null) "missing" else z.getInputStream(e).use { sha256Of(it) }
+        fun sourceHash(page: ScanPage): String {
+            val idx = if (scan.kind == ImportKind.ZIP && scan.archives.isNotEmpty()) page.archiveIndex else 0
+            return srcDigest.getOrPut("$idx\u0000${page.sourceId}") {
+                try {
+                    when (scan.kind) {
+                        ImportKind.FOLDER -> context.contentResolver.openInputStream(Uri.parse(page.sourceId))?.use { sha256Of(it) } ?: "unreadable"
+                        ImportKind.ZIP -> {
+                            val z = zipFor(idx)
+                            val e = z?.getEntry(page.sourceId)
+                            if (z == null || e == null) "missing" else z.getInputStream(e).use { sha256Of(it) }
+                        }
                     }
+                } catch (_: Throwable) {
+                    "unreadable"
                 }
-            } catch (_: Throwable) {
-                "unreadable"
             }
         }
         try {
@@ -730,7 +935,7 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
                     }
                     if (!same) continue
                     for (i in pages.indices) {
-                        val a = sourceHash(pages[i].sourceId)
+                        val a = sourceHash(pages[i])
                         val b = libHash(fileNames[i])
                         if (a != b || a == "unreadable" || a == "missing") { same = false; break }
                     }
@@ -744,7 +949,7 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
                     if (group.size < 2) continue
                     val firstByHash = HashMap<String, Int>()
                     for (idx in group) {
-                        val h = sourceHash(pages[idx].sourceId)
+                        val h = sourceHash(pages[idx])
                         if (h == "unreadable" || h == "missing") continue
                         val prev = firstByHash[h]
                         if (prev != null) dupPages[idx] = prev else firstByHash[h] = idx
@@ -761,7 +966,7 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             }
             checks
         } finally {
-            runCatching { zip?.close() }
+            openZips.values.forEach { z -> runCatching { z?.close() } }
         }
     }
 
@@ -801,18 +1006,35 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
         val jobId = uuid16()
         val dir = jobDir(jobId)
         val sourceRef: String
+        var archives: List<String> = emptyList()
         if (scan.kind == ImportKind.ZIP) {
             val scanDir = scan.scanDir?.let { File(it) }
-            val scanZipFile = File(scan.sourceRef)
             val moved = scanDir != null && scanDir.exists() && scanDir.renameTo(dir)
-            if (!moved) {
-                dir.mkdirs()
-                val dst = File(dir, "source.zip")
-                scanZipFile.copyTo(dst, overwrite = true)
-                scanDir?.deleteRecursively()
-                scanZipFile.delete()
+            if (scan.archives.isNotEmpty()) {
+                // 多 ZIP 合并追加：scanDir 里是 source_0.zip、source_1.zip…
+                if (moved) {
+                    archives = scan.archives.map { File(it).name }
+                } else {
+                    dir.mkdirs()
+                    archives = scan.archives.mapIndexed { i, abs ->
+                        val name = "source_$i.zip"
+                        File(abs).copyTo(File(dir, name), overwrite = true)
+                        name
+                    }
+                    scanDir?.deleteRecursively()
+                }
+                sourceRef = archives.first()
+            } else {
+                val scanZipFile = File(scan.sourceRef)
+                if (!moved) {
+                    dir.mkdirs()
+                    val dst = File(dir, "source.zip")
+                    scanZipFile.copyTo(dst, overwrite = true)
+                    scanDir?.deleteRecursively()
+                    scanZipFile.delete()
+                }
+                sourceRef = "source.zip"
             }
-            sourceRef = "source.zip"
         } else {
             dir.mkdirs()
             sourceRef = scan.sourceRef
@@ -831,6 +1053,7 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             title = input.title.trim(),
             description = input.description.trim(),
             shelfCopy = input.shelfCopy,
+            archives = archives,
             coverSourceId = input.coverSourceId,
             coverExt = input.coverExt,
             detailSourceId = input.detailSourceId,
@@ -894,16 +1117,21 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
         }
     }
 
-    private fun <T> readSource(job: ImportJob, sourceId: String, block: (InputStream) -> T): T {
+    private fun <T> readSource(job: ImportJob, page: ImportJobPage, block: (InputStream) -> T): T {
         return if (job.kind == ImportJob.KIND_ZIP) {
-            val zipFile = File(jobDir(job.id), job.sourceRef)
+            val zipName = if (job.archives.isNotEmpty()) {
+                job.archives.getOrNull(page.archiveIndex) ?: job.archives.first()
+            } else {
+                job.sourceRef
+            }
+            val zipFile = File(jobDir(job.id), zipName)
             if (!zipFile.exists()) throw ImportException("压缩包副本丢失，请丢弃任务后重新选择压缩包")
             ZipFile(zipFile).use { z ->
-                val entry = z.getEntry(sourceId) ?: throw ImportException("压缩包里找不到条目：$sourceId")
+                val entry = z.getEntry(page.sourceId) ?: throw ImportException("压缩包里找不到条目：${page.sourceId}")
                 z.getInputStream(entry).use { block(it) }
             }
         } else {
-            val uri = Uri.parse(sourceId)
+            val uri = Uri.parse(page.sourceId)
             val input = try {
                 context.contentResolver.openInputStream(uri)
             } catch (e: SecurityException) {
@@ -913,6 +1141,9 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
         }
     }
 
+    private fun <T> readSource(job: ImportJob, sourceId: String, block: (InputStream) -> T): T =
+        readSource(job, ImportJobPage(sourceId = sourceId, name = "", ext = ""), block)
+
     /**
      * 暂存：逐话把图片读取到任务目录 `staged/`，逐页解码并生成缩略图；每完成一话写一次 job.json 检查点。
      * 可被取消（协程取消 / 来源失效 / 空间不足）后再次调用本函数续传：已暂存的话不会重复处理。
@@ -921,8 +1152,11 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
         var job = loadJob(jobId) ?: throw ImportException("导入任务不存在或已被丢弃")
         val dir = jobDir(jobId)
         val stagedDir = File(dir, "staged").apply { mkdirs() }
-        if (job.kind == ImportJob.KIND_ZIP && !File(dir, job.sourceRef).exists()) {
-            throw ImportException("压缩包副本丢失，请丢弃任务后重新选择压缩包")
+        if (job.kind == ImportJob.KIND_ZIP) {
+            val zips = job.archives.ifEmpty { listOf(job.sourceRef) }
+            if (zips.any { !File(dir, it).exists() }) {
+                throw ImportException("压缩包副本丢失，请丢弃任务后重新选择压缩包")
+            }
         }
         val chapters = job.chapters.toMutableList()
         for (ci in chapters.indices) {
@@ -943,7 +1177,7 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
                 var ok = false
                 var reason = ""
                 try {
-                    readSource(job, pg.sourceId) { input ->
+                    readSource(job, pg) { input ->
                         var copied = 0L
                         tmpFile.outputStream().use { out ->
                             val buf = ByteArray(64 * 1024)

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mancang.shelf.data.ComicImporter
 import com.mancang.shelf.data.ImageStore
 import com.mancang.shelf.data.LibraryRepository
 import com.mancang.shelf.data.PageDraftItem
@@ -52,7 +53,7 @@ data class PageDraft(
  *  2. 所有异步任务（打开章节 / 导入 / 替换 / 保存）开始时记下会话号 [session]，挂起返回后若会话已变化
  *     （放弃了修改、退出重新打开、切换章节），任务不再修改任何草稿状态，并清理自己产生的临时文件。
  */
-class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
+class EditorViewModel(private val repo: LibraryRepository, private val importer: ComicImporter) : ViewModel() {
     private val store: ImageStore get() = repo.imageStore
 
     var chapterId by mutableStateOf(0L); private set
@@ -222,6 +223,45 @@ class EditorViewModel(private val repo: LibraryRepository) : ViewModel() {
                 failed.isNotEmpty() -> "有 ${failed.size} 张图片未导入（格式不支持、已损坏或空间不足）"
                 imported.isNotEmpty() -> "已导入 ${imported.size} 张图片"
                 else -> null
+            }
+        }
+    }
+
+    /**
+     * 从 ZIP / CBZ 导入本章图片（一话一个包）：包内有效图片按自然顺序追加到草稿末尾，保存前不写入数据库。
+     * 保存中 / 正忙时拒绝；若导入期间已放弃修改或切换章节，产生的文件会立即清理；整包被拒绝时提示原因。
+     */
+    fun importZip(uri: Uri) {
+        if (busy || saving) return
+        busy = true
+        val mySession = session
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { importer.extractChapterZip(uri) }
+            if (mySession != session) {
+                // 导入期间已放弃修改 / 退出 / 切换章节：这些文件没人要了，直接清掉
+                result.pages.forEach { store.deletePageFiles(it.fileName) }
+                return@launch
+            }
+            busy = false
+            if (result.fatal != null) {
+                result.pages.forEach { store.deletePageFiles(it.fileName) }
+                message = "ZIP 导入失败：${result.fatal}"
+                return@launch
+            }
+            if (result.pages.isEmpty()) {
+                message = "压缩包里没有可导入的图片"
+                return@launch
+            }
+            val newDrafts = result.pages.map {
+                PageDraft(uid = nextNegUid--, id = 0L, fileName = it.fileName, originalName = it.originalName, width = it.width, height = it.height)
+            }
+            newDrafts.forEach { newFiles.add(it.fileName) }
+            drafts.addAll(newDrafts)
+            val missed = result.failed + result.skippedUnsupported
+            message = if (missed.isEmpty()) {
+                "已从 ZIP 导入 ${result.pages.size} 张图片"
+            } else {
+                "已从 ZIP 导入 ${result.pages.size} 张图片，跳过 ${missed.size} 项：${missed.take(3).joinToString("；")}${if (missed.size > 3) " 等" else ""}"
             }
         }
     }

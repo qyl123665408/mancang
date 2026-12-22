@@ -90,4 +90,13 @@ class ImportRulesTest {
         assertEquals(2, ImportRules.depthOf("第1话/01.jpg"))
         assertEquals(3, ImportRules.depthOf("outer/第1话/01.jpg"))
     }
+
+    @Test
+    fun chapterZipTopLevelFoldersDetectMultiChapterCollections() {
+        assertEquals(emptyList<String>(), ImportRules.topLevelImageFolders(listOf("01.jpg", "02.png")))
+        assertEquals(listOf("第1话"), ImportRules.topLevelImageFolders(listOf("封面.jpg", "第1话/01.jpg", "第1话/02.jpg")))
+        assertEquals(listOf("第1话"), ImportRules.topLevelImageFolders(listOf("第1话/上/01.jpg")))
+        assertEquals(listOf("第1话", "第2话"), ImportRules.topLevelImageFolders(listOf("第1话/01.jpg", "第2话/01.jpg")))
+        assertEquals(listOf("第1话"), ImportRules.topLevelImageFolders(listOf("第1话/01.jpg", ".hidden/02.jpg", "__MACOSX/._03.jpg")))
+    }
 }

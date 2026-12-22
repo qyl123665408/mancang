@@ -88,7 +88,7 @@ fun ManCangRoot() {
     // 图片管理页的 ViewModel 在根部创建，编辑页与整话预览共用同一份草稿状态
     val editorVm: EditorViewModel = viewModel(
         key = "chapter_editor",
-        factory = viewModelFactory { initializer { EditorViewModel(repo) } },
+        factory = viewModelFactory { initializer { EditorViewModel(repo, importer) } },
     )
     // 2.1：批量导入状态机在根部创建，离开预览 / 进度页后任务与进度仍保留
     val importVm: ImportViewModel = viewModel(
@@ -137,7 +137,16 @@ fun ManCangRoot() {
             appendComicId = null
         }
     }
-    // ZIP / CBZ 选择器
+    // 追加章节：可一次选择多个 ZIP / CBZ（每个单话包以包名为话名，合并成一个追加任务）
+    val multiZipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val target = appendComicId
+        appendComicId = null
+        if (uris.isNotEmpty() && target != null) {
+            importVm.scanAppendZips(target, uris)
+            push(Screen.Import)
+        }
+    }
+    // ZIP / CBZ 选择器（从「全部漫画」新建导入）
     val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val target = appendComicId
@@ -227,7 +236,7 @@ fun ManCangRoot() {
                 },
                 onAppendZip = { comicId ->
                     appendComicId = comicId
-                    zipPicker.launch(arrayOf("application/zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/octet-stream", "*/*"))
+                    multiZipPicker.launch(arrayOf("application/zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/octet-stream", "*/*"))
                 },
                 onEditComic = { push(Screen.ComicEditor(it)) },
             )

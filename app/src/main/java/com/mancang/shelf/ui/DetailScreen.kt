@@ -630,7 +630,7 @@ fun DetailScreen(
             title = "给《${card.comic.title}》追加章节",
             actions = listOf(
                 SheetAction("从文件夹追加（每个文件夹一话，追加到末尾）") { onAppendFolder(comicId) },
-                SheetAction("从 ZIP / CBZ 追加章节（追加到末尾）") { onAppendZip(comicId) },
+                SheetAction("从 ZIP / CBZ 追加章节（可多选，每个单话包以包名为话名）") { onAppendZip(comicId) },
             ),
             onDismiss = { appendMenuOpen = false },
         )
