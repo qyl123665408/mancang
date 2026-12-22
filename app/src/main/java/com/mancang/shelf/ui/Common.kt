@@ -228,6 +228,18 @@ fun CoverImage(
 fun coverFileFor(card: ComicCard, imageStore: ImageStore): File? =
     coverFileFor(card.comic, card.firstPageFile, imageStore)
 
+/**
+ * 章节列表缩略图文件：传章节的 [ChapterWithInfo.thumbPageFile]（该话倒数第二张有效图片）。
+ * 优先用导入时生成的 480px 缩略图；缩略图缺失时退回原图（Coil 会按控件尺寸降采样）。
+ */
+fun chapterThumbFile(thumbPageFile: String?, imageStore: ImageStore): File? {
+    if (thumbPageFile.isNullOrEmpty()) return null
+    val t = imageStore.thumbFile(thumbPageFile)
+    if (t.exists()) return t
+    val p = imageStore.pageFile(thumbPageFile)
+    return if (p.exists()) p else null
+}
+
 fun coverFileFor(comic: ComicEntity?, firstPageFile: String?, imageStore: ImageStore): File? {
     if (comic == null) return null
     val cover = comic.coverFileName

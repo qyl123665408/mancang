@@ -148,14 +148,20 @@ interface ChapterDao {
     fun observeActiveWithCount(comicId: Long): Flow<List<ChapterWithCount>>
 
     /**
-     * 详情页章节目录：一条 SQL 同时取出图片张数、章节缩略图（首张有效图片）与阅读状态，
-     * 不再对每一话单独查询数据库。
+     * 详情页章节目录：一条 SQL 同时取出图片张数、章节缩略图与阅读状态，不再对每一话单独查询数据库。
+     *
+     * 章节缩略图取该话的**倒数第二张**有效图片（按 sortOrder、id 升序数）；只有 1 张时取这唯一一张，
+     * 空章节为 NULL。实现：按倒序取「第 2 条」（OFFSET 1），没有（即只有 0~1 张）再退回「第 1 条」。
      */
     @Query(
         "SELECT ch.*, " +
             "(SELECT COUNT(*) FROM pages p WHERE p.chapterId = ch.id AND p.deletedAt IS NULL) AS pageCount, " +
+            "COALESCE(" +
             "(SELECT p.fileName FROM pages p WHERE p.chapterId = ch.id AND p.deletedAt IS NULL " +
-            " ORDER BY p.sortOrder ASC, p.id ASC LIMIT 1) AS firstPageFile, " +
+            " ORDER BY p.sortOrder DESC, p.id DESC LIMIT 1 OFFSET 1), " +
+            "(SELECT p.fileName FROM pages p WHERE p.chapterId = ch.id AND p.deletedAt IS NULL " +
+            " ORDER BY p.sortOrder DESC, p.id DESC LIMIT 1)" +
+            ") AS thumbPageFile, " +
             "COALESCE((SELECT rs.state FROM chapter_read_state rs WHERE rs.chapterId = ch.id), 0) AS readState " +
             "FROM chapters ch WHERE ch.comicId = :comicId AND ch.deletedAt IS NULL ORDER BY ch.sortOrder ASC, ch.id ASC"
     )

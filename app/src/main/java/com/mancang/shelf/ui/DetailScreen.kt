@@ -627,7 +627,8 @@ private fun ChapterRow(
     onMenu: () -> Unit,
     dragHandleModifier: Modifier,
 ) {
-    val thumb = c.firstPageFile?.let { imageStore.thumbFile(it) }?.takeIf { it.exists() }
+    // 章节缩略图：取该话倒数第二张有效图片，Crop 成 42×56dp 的小片段（单张章节取该张，空章节为占位图）
+    val thumb = chapterThumbFile(c.thumbPageFile, imageStore)
     Row(
         Modifier
             .fillMaxWidth()

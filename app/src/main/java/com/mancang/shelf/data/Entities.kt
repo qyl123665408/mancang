@@ -185,11 +185,16 @@ data class ChapterWithCount(
     val pageCount: Int,
 )
 
-/** 章节列表项：附带该话图片张数、首张有效图片（章节缩略图）与阅读状态。一条 SQL 取齐，避免逐话查询。 */
+/**
+ * 章节列表项：附带该话图片张数、章节缩略图来源文件与阅读状态。一条 SQL 取齐，避免逐话查询。
+ *
+ * [thumbPageFile] 是该话**倒数第二张**有效图片的文件名（只有 1 张时是这唯一一张，空章节为 null），
+ * 章节列表用它生成缩略图并裁剪成一个小片段展示。
+ */
 data class ChapterWithInfo(
     @Embedded val chapter: ChapterEntity,
     val pageCount: Int,
-    val firstPageFile: String?,
+    val thumbPageFile: String?,
     val readState: Int,
 )
 

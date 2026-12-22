@@ -2,7 +2,7 @@
 
 一款**本地优先**的 Android 离线漫画书架与阅读器：把本机图片整理成「漫画 → 章节 → 图片」，在书架里分类阅读，支持阅读位置精确恢复、阅读状态、长图阅读、备份恢复、读者/作者双模式。所有漫画、图片、进度都保存在应用私有目录，不联网也能完整使用；唯一的联网行为是「检查更新」访问 GitHub Releases 公开接口。
 
-> 当前版本 **v2.0.0**（versionCode 2）· 包名 `com.mancang.shelf` · 与原 v1.0.0 使用同一签名证书，可直接覆盖升级，数据自动迁移。
+> 当前版本 **v2.0.1**（versionCode 3）· 包名 `com.mancang.shelf` · 与原 v1.0.0 使用同一签名证书，可直接覆盖升级，数据自动迁移。
 
 ---
 
@@ -10,13 +10,23 @@
 
 | 版本 | 文件 | 大小 | SHA-256 |
 |---|---|---|---|
-| **v2.0.0（最新）** | [`release/mancang-v2.0.0.apk`](release/mancang-v2.0.0.apk) | 2,106,030 字节 | `4d836e58227bb288e7261d5bd021b84dd44bc21b42c8dfccbaf08b29f5c9dd19` |
+| **v2.0.1（最新）** | [`release/mancang-v2.0.1.apk`](release/mancang-v2.0.1.apk) | 2,106,106 字节 | `0505ca44f71f13ffed79b9c92587539cde18c8d8a5ee855febb0e42877a5114c` |
+| v2.0.0 | [`release/mancang-v2.0.0.apk`](release/mancang-v2.0.0.apk) | 2,106,030 字节 | `4d836e58227bb288e7261d5bd021b84dd44bc21b42c8dfccbaf08b29f5c9dd19` |
 | v1.0.0 | [`release/mancang-v1.0.0.apk`](release/mancang-v1.0.0.apk) | 2,032,450 字节 | `165239255a3fd78704c868ecb8b2503986601d07061c9055ba6abfa4c6517e5a` |
 
 - 校验文件：[`release/SHA256SUMS.txt`](release/SHA256SUMS.txt)（`sha256sum -c SHA256SUMS.txt`）。
 - 每个正式版本也会发布在 GitHub Releases 页面（附 APK 与 `SHA256SUMS.txt`）。
 - 系统要求：Android 8.0（API 26）及以上；已在 Android 16（API 36）平板联想 TB321FU 上实测。
 - 签名证书 SHA-256 指纹：`603992deaa338b9583c5cfcf4481d075206601c264af8203bcd87aadcd6ff90b`（v1、v2 相同）。
+
+---
+
+## v2.0.1 更新内容
+
+- **章节列表缩略图改为取该话「倒数第二张」图片**：详情页章节目录与编辑页「预览详情页（草稿）」里的章节缩略图，由原来固定显示该话第一张图，改为自动取该话**倒数第二张有效图片**并裁切（Crop）成一个竖版小片段显示。
+  - 规则：按该话图片顺序（阅读顺序）数，≥2 张取倒数第二张；只有 1 张取这唯一一张；空章节仍显示占位图标与「暂无内容」。
+  - 实现：`ChapterDao.observeActiveWithInfo` 的一条 SQL 按 `sortOrder DESC, id DESC LIMIT 1 OFFSET 1` 取倒数第二张（取不到时退回倒序第 1 张）投影为 `thumbPageFile`；`Common.kt` 的 `chapterThumbFile` 优先用导入时生成的 480px 缩略图，缺失时退回原图；`ChapterWithInfo.firstPageFile` 相应更名为 `thumbPageFile`。
+  - 不影响漫画书架封面、详情大图与「第一话首图」回退（这些仍按原规则）；无需数据库迁移，覆盖安装后已有章节即按新规则显示。
 
 ---
 
@@ -77,7 +87,7 @@
 |---|---|
 | 全部漫画 | 浏览所有漫画；搜索书名/简介；作者可新建漫画、长按封面拖动调整原始顺序 |
 | 我的书架 | 继续阅读卡片；按最近阅读/书名/作者设定顺序排序；管理模式移出书架 |
-| 漫画详情 | 详情大图（点击全屏）、加入/移出书架、立即阅读/继续阅读、简介折叠、最新章节、章节目录（搜索/正倒序/状态/定位上次阅读/拖拽排序/重命名/删除/添加话）、导出单本 ZIP、删除漫画 |
+| 漫画详情 | 详情大图（点击全屏）、加入/移出书架、立即阅读/继续阅读、简介折叠、最新章节、章节目录（搜索/正倒序/状态/定位上次阅读/拖拽排序/重命名/删除/添加话；章节缩略图自动取该话倒数第二张图的裁剪片段）、导出单本 ZIP、删除漫画 |
 | 阅读页 | 竖屏连续滚动阅读、双击放大、双指缩放、进度条、目录跳转、上一话/下一话、精确恢复、长图分区、自动标已读 |
 | 编辑漫画（作者） | 设置书架封面与详情大图、名称、简介；保存前可预览详情页草稿 |
 | 图片管理（作者） | 批量导入图片、追加/插入/替换/删除/排序（拖动、按文件名自然排序、反转）、设为封面、整话预览；保存前不落库，取消自动清理新导入文件 |
@@ -109,7 +119,7 @@ covers/<文件名>       书架封面与详情大图
 
 ## 从 v1.0.0 升级
 
-直接覆盖安装 `mancang-v2.0.0.apk`（同签名），首次启动自动执行 Room 迁移 1→2，原有漫画、章节、图片、书架封面和阅读进度全部保留；原进度会以「阅读中」出现在对应章节上，原漫画自动进入「我的书架」。
+直接覆盖安装 `mancang-v2.0.1.apk`（同签名，v1.0.0 / v2.0.0 均可直接覆盖），首次启动（v1 升级时）自动执行 Room 迁移 1→2，原有漫画、章节、图片、书架封面和阅读进度全部保留；原进度会以「阅读中」出现在对应章节上，原漫画自动进入「我的书架」。v2.0.0 → v2.0.1 不涉及数据库迁移。
 
 ---
 
@@ -147,7 +157,7 @@ app/src/main/java/com/mancang/shelf/
    ├─ ComicEditorScreen.kt    编辑/新建漫画 + 详情页草稿预览
    ├─ PageEditScreen.kt + EditorViewModel.kt   图片管理与整话预览（v1，含 2.0 一致性修复）
    ├─ TrashScreen.kt          回收站
-   ├─ Common.kt / Widgets.kt  公共弹窗、封面回退、ContinueCard、detailHeroFileFor、readerBgColor、ProgressBadge
+   ├─ Common.kt / Widgets.kt  公共弹窗、封面回退、chapterThumbFile（章节缩略图）、ContinueCard、detailHeroFileFor、readerBgColor、ProgressBadge
    └─ theme/Theme.kt          Material 3 浅色/深色主题
 app/src/test/java/com/mancang/shelf/   34 个 JVM 单元测试（见下）
 release/                     APK 与 SHA256SUMS.txt
@@ -165,7 +175,7 @@ $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools 35.0.1
 .\gradlew.bat :app:assembleRelease
 ```
 
-- 签名配置在仓库根目录 `keystore.properties`（已被 `.gitignore` 忽略）与 `keystore/mancang-release.jks`（仓库内仅用于保证同一签名，正式分发请替换为你自己的密钥）。
+- 签名密钥只保存在本机：根目录 `keystore.properties` 与 `keystore/mancang-release.jks` 均被 `.gitignore` 忽略，**不在仓库中**；自己构建时请用自己的 keystore 生成 `keystore.properties`（字段 `storeFile / storePassword / keyAlias / keyPassword`，`storeFile` 相对工程根目录）。
 - `release` 构建若找不到签名配置会直接失败，不会回退到调试签名。
 
 ## 测试与验证
@@ -175,7 +185,8 @@ $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools 35.0.1
 **真机实测**（联想 TB321FU 平板，Android 16 / API 36，1600×2560 @400dpi）：
 - v1.0.0 → v2.0.0 覆盖安装（`adb install -r`），数据保留并完成迁移：1 本漫画自动进入书架、旧进度章节显示「阅读中」。
 - 逐项验证通过：三栏导航与返回栏位保持、全部漫画/我的书架/排序/管理移出、详情页（模糊大图+渐隐+全屏、双按钮、简介、最新章节、带缩略图目录、搜索/正倒序/定位上次阅读）、阅读页（精确位置恢复像素级一致、读到末尾标已读、暖白背景页间缝隙、4dp 缝隙下长图分区无缝）、阅读设置（暖白+默认全屏）、我的（模式切换、阅读记录）、作者编辑（更换详情大图→预览→保存→详情刷新而书架封面不变）、新建漫画→空章节（提示「该话暂无内容」）、长图分区解码（1000×5000 测试图自上而下连续）、数据管理（存储统计、清理孤立文件、备份导出到下载目录、从备份恢复、回收站恢复/彻底删除/清空）、关于与更新（手动检查更新的失败/限流提示）。
-- 未覆盖：检查更新成功路径（已是最新 / 发现新版本）因平板出口 IP 被 GitHub 匿名接口限流（HTTP 403）未能端到端实测，仅由单测与接口字段保证；其他见文档第 8 章。
+- v2.0.0 → v2.0.1 覆盖安装（`adb install -r`，数据保留），专门验证章节缩略图新规则：新建 4 张带编号与颜色的测试图章节「第四话」（保存顺序为 THUMB 1 / 3 / 4 / 2），缩略图由升级前的 THUMB 1（首张）变为 **THUMB 4（倒数第二张）**；原有「第一话」（5 张，顺序 page1 / page2 / page10 / page20 / page3）缩略图由 PAGE 1 变为 **PAGE 20（第 4 张）**；「第三话」（2 张）显示第 1 张长图、「Prologue」（1 张）显示唯一一张、新建空章节显示占位图标与「暂无内容」；编辑页「预览详情页（草稿）」目录缩略图与详情页一致。
+- 未覆盖：检查更新成功路径（已是最新 / 发现新版本）因平板出口 IP 被 GitHub 匿名接口限流（HTTP 403）未能端到端实测（v2.0.0、v2.0.1 复测时均仍处于限流窗口），仅由单测与接口字段保证；其他见文档第 8 章。
 
 ## 开源依赖与许可
 
