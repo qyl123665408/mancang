@@ -117,6 +117,9 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    # 注意：release.published 触发的运行 ref 是标签（如 refs/tags/v3.1.0），
+    # github-pages 环境的部署分支 / 标签策略必须同时允许 main 与正式标签（v*），
+    # 否则 deploy job 会在进入任何步骤前被环境保护规则拒绝。
     steps:
       - name: Checkout default branch
         uses: actions/checkout@v4
