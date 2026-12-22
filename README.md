@@ -1,8 +1,8 @@
 # 漫藏（Mancang）
 
-一款**本地优先**的 Android 离线漫画书架与阅读器：把本机图片整理成「漫画 → 章节 → 图片」，在书架里分类阅读，支持文件夹 / ZIP / CBZ 批量导入与追加、**系统分享 / 打开方式 / 专用接口 V1 从其他应用导入一话**、应用内末尾或中间插入新话（章节序号可选、纯数字、按位置限定范围、同书唯一、手动改号）、章节自定义封面、阅读位置精确恢复与百分比进度、阅读状态、**话内相邻图片 0 px 无缝的条漫阅读**、备份恢复、读者/作者双模式。所有漫画、图片、进度都保存在应用私有目录，不联网也能完整使用；唯一的联网行为是「检查更新」——优先读取 GitHub Pages 上的静态版本清单，主渠道不可用或内容异常时才回退到 GitHub Releases 公开接口，下载由系统浏览器打开官方发布页后手动确认安装。
+一款**本地优先**的 Android 离线漫画书架与阅读器：把本机图片整理成「漫画 → 章节 → 图片」，在书架里分类阅读，支持文件夹 / ZIP / CBZ 批量导入与追加、**系统分享 / 打开方式 / 专用接口 V1 从其他应用导入一话**、**专用接口 V2 供其他应用批量追加章节（1～200 个 ZIP/CBZ，仅追加已有作品末尾）**、应用内末尾或中间插入新话（章节序号可选、纯数字、按位置限定范围、同书唯一、手动改号）、章节自定义封面、阅读位置精确恢复与百分比进度、阅读状态、**话内相邻图片 0 px 无缝的条漫阅读**、备份恢复、读者/作者双模式。所有漫画、图片、进度都保存在应用私有目录，不联网也能完整使用；唯一的联网行为是「检查更新」——优先读取 GitHub Pages 上的静态版本清单，主渠道不可用或内容异常时才回退到 GitHub Releases 公开接口，下载由系统浏览器打开官方发布页后手动确认安装。
 
-> 当前版本 **v3.1.0**（versionCode 7）· 包名 `com.mancang.shelf` · 与 v1.0.0 / v2.0.x / v2.1.x / v3.0.0 使用同一签名证书，可直接覆盖升级；数据库版本不变（仍为 Room 3），备份格式不变（schema 3），原有书库、书架、封面、阅读状态与进度全部保留。
+> 当前版本 **v3.2.0**（versionCode 8）· 包名 `com.mancang.shelf` · 与 v1.0.0 / v2.0.x / v2.1.x / v3.0.0 / v3.1.0 使用同一签名证书，可直接覆盖升级；数据库版本不变（仍为 Room 3），备份格式不变（schema 3），原有书库、书架、封面、阅读状态与进度全部保留。
 
 ---
 
@@ -10,7 +10,8 @@
 
 | 版本 | 文件 | 大小 | SHA-256 |
 |---|---|---|---|
-| **v3.1.0（最新）** | [`release/mancang-v3.1.0.apk`](release/mancang-v3.1.0.apk) | 2,386,386 字节 | `ddfc72e1aedcd825119b82c2b4ac3fbffcbe8ade06fdbd381def74a6eb5223d4` |
+| **v3.2.0（最新）** | [`release/mancang-v3.2.0.apk`](release/mancang-v3.2.0.apk) | 2,403,266 字节 | `cc08a3cf161c49e95c77672a8c28bfae47d67ca3ebcbb852766ff3e73a6c138d` |
+| v3.1.0 | [`release/mancang-v3.1.0.apk`](release/mancang-v3.1.0.apk) | 2,386,386 字节 | `ddfc72e1aedcd825119b82c2b4ac3fbffcbe8ade06fdbd381def74a6eb5223d4` |
 | v3.0.0 | [`release/mancang-v3.0.0.apk`](release/mancang-v3.0.0.apk) | 2,357,002 字节 | `98cc4d5fa233a9c810c96043977286c17d8835bce4ac110cb7b9259ac30db88e` |
 | v2.1.1 | [`release/mancang-v2.1.1.apk`](release/mancang-v2.1.1.apk) | 2,265,194 字节 | `028441afa67257786a5aae9f75a38673e469898ef0630826c13f9af0c4dd560a` |
 | v2.0.1 | [`release/mancang-v2.0.1.apk`](release/mancang-v2.0.1.apk) | 2,106,106 字节 | `0505ca44f71f13ffed79b9c92587539cde18c8d8a5ee855febb0e42877a5114c` |
@@ -20,7 +21,32 @@
 - 校验文件：[`release/SHA256SUMS.txt`](release/SHA256SUMS.txt)（`sha256sum -c SHA256SUMS.txt`）。
 - 每个正式版本也会发布在 GitHub Releases 页面（附 APK 与 `SHA256SUMS.txt`）。
 - 系统要求：Android 8.0（API 26）及以上；已在 Android 16（API 36）平板联想 TB321FU 上实测。
-- 签名证书 SHA-256 指纹：`603992deaa338b9583c5cfcf4481d075206601c264af8203bcd87aadcd6ff90b`（v1、v2、v2.1、v3.0、v3.1 相同）。
+- 签名证书 SHA-256 指纹：`603992deaa338b9583c5cfcf4481d075206601c264af8203bcd87aadcd6ff90b`（v1、v2、v2.1、v3.0、v3.1、v3.2 相同）。
+
+---
+
+## v3.2.0 更新内容（外部批量追加章节接口 V2、V1 兼容与稳定性修复）
+
+**新增：外部批量追加章节接口 V2（给其他 Android 软件接入）**
+- 动作 `com.mancang.shelf.action.APPEND_CHAPTERS_V2`，接收组件 `com.mancang.shelf.ExternalBatchAppendActivity`（`exported=true`，同时注册 action intent-filter）；可通过显式 ComponentName 或 Action + `setPackage("com.mancang.shelf")` 启动；文件只放在 `ClipData`（1～200 个 `content://` ZIP/CBZ），`Intent.data` 与 `Intent.type` 必须为空，配合 `FLAG_GRANT_READ_URI_PERMISSION`。
+- 请求 Extras：`BOOK_TITLE` 必填（去控制字符、最多 200 字符），作为已有作品搜索词，**只能追加到已有作品，绝不新建**；`CHAPTER_TITLES` 可选（`String[]` 或 `ArrayList<String>`，数量必须等于压缩包数，空白/null 用默认话名，单话包覆盖话名，多话合集保留包内章节名并在预览提示未使用覆盖标题）；`REQUEST_ID` 可选（1～64 位 `[A-Za-z0-9_-]`）。拒绝嵌套 Intent、`file://`、`http(s)`、本应用私有 authority 与任何非法项，整批拒绝、不截取部分执行。
+- 目标匹配：`BOOK_TITLE` 与作品标题 `trim()` 后忽略大小写完全相等且只有 1 部时自动预选；否则进入「选择要追加的作品」页（搜索框预填、只列已有作品、无新建入口）。V2 只追加到所选作品末尾，不接收目标书库 ID、中间插入、改号、跳过预览等指令；复用批量追加预览页（可改名、排序、查看/排除图片、重复内容标记与用户确认）。
+- 读者模式门禁：显示「需要作者模式」；「取消并返回来源」直接回 `cancelled`，不读取压缩包、不写书库；「切换到作者模式并继续」会把应用持久化为作者模式再继续。
+- 回执（全新 Intent）：`STATUS`、`CHAPTER_COUNT`、`IMAGE_COUNT`、`SKIPPED_CHAPTERS`、合法时的 `REQUEST_ID`、最多 500 字符的 `MESSAGE`。`imported` → `RESULT_OK(-1)`；`cancelled` → `RESULT_CANCELED(0)`；`duplicate`（全部重复，`skipped>0`）及 `invalid_input` / `busy` / `permission_denied` / `insufficient_space` / `failed` → `RESULT_FIRST_USER(1)`；部分重复仍为 `imported` 且 `SKIPPED_CHAPTERS>0`。
+- 与 V1 共用全局外部导入互斥锁：另一份外部导入持锁时立即返回 `busy`；压缩包扫描致命错误会先显示漫藏内错误页，用户点「返回来源」后才回传 `invalid_input`；完成页点「查看作品」会打开漫藏主界面，发送端的回执可能延迟到返回发送端后回调，发送端不应自动重发。
+- 对接说明：新增 [`docs/漫藏批量追加章节接口V2对接说明.md`](docs/漫藏批量追加章节接口V2对接说明.md)（含 V1/V2 选择表、字段约束、结果码、回传时机、Kotlin/Java 发送端示例、真机验证与未覆盖项）；同步更新 [`docs/漫藏V1接口对接说明.md`](docs/漫藏V1接口对接说明.md) 与 [`docs/漫藏多话与多ZIP导入对接说明.md`](docs/漫藏多话与多ZIP导入对接说明.md)。
+
+**V1 单章接口兼容与竞态修复**
+- V1 的 Action、组件、字段与回执 extras 完全未变。本轮修复 V1「新建漫画并创建一话」偶发卡在“正在保存数据…”的缺陷：数据库事务已提交，但 `ExternalImportViewModel.confirm()` 中从 IO 线程 `mainHandler.post` 的进度消息晚于 `Stage.Success` 执行，把终态覆盖回 `Stage.Committing`，导致界面不进入结果页、发送端收不到回执。修复为 3 处进度 `post` 增加 `gen == generation && confirming && stage is Stage.Committing` 守卫，并在 Success 前置 `confirming = false`；修复后真机复测 V1 新建与 V1 追加均正常回传 `imported`。
+
+**批量追加重复跳过计数修复**
+- 修复部分重复场景（1 个重复包 + 1 个新包）完成页未显示跳过数量、V2 `SKIPPED_CHAPTERS` 误报 0 的问题：`ImportPlanInput` / `ImportJob` 记录 `preSkippedDuplicates`（预览阶段已判定内容重复且未点「仍然导入」的章节数），`ComicImporter.commitJob` 返回 `preSkippedDuplicates + dupSkipped`；完成页显示「跳过与现有内容完全相同的章节 Z 话（不重复导入）」，V2 回执 `imported` 时同步携带 `SKIPPED_CHAPTERS=Z`。全部重复仍走 `duplicate`（`CHAPTER_COUNT=0 / IMAGE_COUNT=0 / SKIPPED_CHAPTERS=N`）。
+
+**构建与真机验证（如实区分）**
+- JVM 单元测试 15 个测试类 / **136 个用例全部通过**（新增 `ExternalBatchAppendContractTest` 8 个，覆盖 V2 动作/字段名、标题数量与清洗、结果码与消息清洗）。
+- 最终 Release APK：`release/mancang-v3.2.0.apk`，2,403,266 字节，SHA-256 `cc08a3cf161c49e95c77672a8c28bfae47d67ca3ebcbb852766ff3e73a6c138d`；`release/SHA256SUMS.txt` 8 行；`apksigner` 核对 versionName `3.2.0` / versionCode `8`，签名证书 SHA-256 与旧版一致。
+- 平板真机（联想 TB321FU / Android 16 / 1600×2560）已验证：V2 3 包（2 ZIP + 1 CBZ）批量追加 3 话 5 图、标题覆盖/默认名/多话合集 2 话 2 图/单包覆盖/无标题数组；全部重复 `duplicate skipped=3`；部分重复（本轮修复后）`imported chapterCount=1 imageCount=1 skipped=1`；取消；不存在同名/仅部分匹配进入手选页并点选/取消；缺 `BOOK_TITLE`、标题数不符、`Intent.data` 非空、非 ZIP 错误页后回 `invalid_input`；仅 Action + `setPackage` 启动；并发 `busy` 与锁释放；读者模式门禁取消与切换作者继续（重启仍为作者）；完成页「查看作品」及回执延迟；最终 APK 上 V1 追加与 V1 新建回归通过。
+- 验收后已删除全部 6 本 V32 测试书并彻底删除，首页恢复原有 4 本（Star Under Sky / StarSea / StarSea_ZIP / 家政姐姐），卸载测试发送端并清理设备测试文件、恢复常亮设置；未改动回收站原有历史项。未单独真机覆盖的边界（200 包上限、嵌套 Intent、`permission_denied` / `insufficient_space`、进程回收、旋转等）见 V2 对接说明第 8 节，以代码与单元测试为准。
 
 ---
 
@@ -229,6 +255,7 @@
 | 我的书架 | 继续阅读卡片（显示本话百分比进度）；按最近阅读/书名/作者设定顺序排序；管理模式移出书架 |
 | 漫画详情 | 详情大图（点击全屏）、加入/移出书架、立即阅读/继续阅读、简介折叠、最新章节、章节目录（搜索/正倒序/状态/定位上次阅读/拖拽排序/重命名/删除/添加话/章节行 ⋮「设置章节封面…」「在此话前插入…」「在此话后插入…」；章节缩略图按封面规则显示，默认自动取倒数第二张图的裁剪片段）、「＋ 添加话」（新建空白话 / 从图片新建一话 / 从单话 ZIP / CBZ 新建一话，后两者可选末尾或中间插入）、顶栏 ⋮ 批量追加章节（从文件夹，或一次多选 ZIP / CBZ，每个单话包以包名为话名各成一话）/ 导出单本 ZIP / 删除漫画 |
 | 导入一话（v3.0） | 系统分享（单图 / 多图 / 单话 ZIP / CBZ）、打开方式、专用接口 `IMPORT_CHAPTER_V1`、应用内详情插入共用确认页：缩略图排序/倒序/恢复/拖动/排除/大图、坏图确认跳过、新建漫画或给已有漫画新增一话（搜索、同名抉择、书架勾选）、末尾/中间插入、章节序号选填纯数字与范围提示、自动默认号/样式继承、手动改号、内容查重、原子提交、成功结果与「查看新增章节 / 返回来源」 |
+| 外部批量追加（v3.2） | 其他 Android 软件通过专用接口 `APPEND_CHAPTERS_V2` 发送 1～200 个 ZIP/CBZ，`BOOK_TITLE` 匹配已有作品（不唯一或不同名时进入仅含已有作品的选择页），预览确认后批量追加到作品末尾并返回 `STATUS` / `CHAPTER_COUNT` / `IMAGE_COUNT` / `SKIPPED_CHAPTERS` / `MESSAGE` 汇总回执；读者模式门禁、与 V1 共用互斥锁、允许部分重复自动跳过或全部重复返回 `duplicate` |
 | 批量导入（作者） | 从文件夹、ZIP、CBZ 批量建书或追加章节：自动识别章节与封面/详情图/简介、预览确认、查重与同名处理、逐话暂存与断点续传、进度与失败提示 |
 | 章节封面（作者） | 自动倒数第二张 / 自动首张 / 从本话选图裁剪 / 从手机选图裁剪；3:4 预览 + 目录行小样、缩放拖动重置、恢复默认 |
 | 阅读页 | 竖屏连续滚动、话内相邻图片 0 px 无缝（含普通图与超长图分区）、双击放大、双指缩放、进度条（「第 N / M 张 · XX%」）、目录跳转、上一话/下一话（自动跳过空章节）、精确恢复、长图分区、加载失败原位重试、自动标已读 |
@@ -245,7 +272,7 @@
 ## 数据与隐私
 
 - 数据全部在本机应用私有目录：`databases/mancang.db` + `files/library`（原图）、`files/thumbs`（缩略图）、`files/covers`（书架封面 `cover_*`、详情大图 `detail_*`、自选章节封面 `chapter_*`）、`files/import_jobs`（未完成导入任务的清单与暂存文件，不入备份，清理孤立文件时跳过）、`files/incoming`（v3.0 外部导入暂存会话与 `session.json`，不入备份，取消 / 结束即清理，启动时核验恢复）。
-- 外部文件只通过本次授权读取 `content://` 临时复制到私有暂存，不请求相册全库权限、不长期持有外部授权、不上传任何文件或书库信息。
+- 外部文件只通过本次授权读取 `content://` 临时复制到私有暂存，不请求相册全库权限、不长期持有外部授权、不上传任何文件或书库信息。V2 批量追加同样只读取外部软件本次随请求授权的内容 Uri，使用 `files/import_jobs` 暂存与提交，结束 / 取消后清理，不新增权限或联网行为。
 - 不申请存储权限（图片通过系统文档选择器导入），不参与系统云备份；除「检查更新」外没有任何联网行为，也不会上传任何漫画或阅读数据。
 - 「检查更新」只访问两个固定 HTTPS 地址：主渠道 `https://qyl123665408.github.io/mancang/version.json`，主渠道不可用或内容异常时访问备用 `https://api.github.com/repos/qyl123665408/mancang/releases/latest`；请求不携带漫画、图片、作者信息、阅读记录或设备唯一标识，不附带令牌，不自动重试。下载由系统浏览器打开官方发布页完成。
 - AndroidManifest 只声明 `INTERNET` 一个权限，用于访问上述 GitHub Pages 静态清单与 GitHub Releases 公开接口；不申请安装权限、不静默更新。
@@ -264,7 +291,7 @@ files/<文件名>        被引用的原图、书架封面、详情大图与自�
 
 ## 从旧版本升级
 
-直接覆盖安装 `mancang-v3.1.0.apk`（同签名，v1.0.0 / v2.0.0 / v2.0.1 / v2.1.0 / v2.1.1 / v3.0.0 均可直接覆盖）：从 v1 / v2.0.x 首次启动自动执行 Room 迁移（1→2→3 或 2→3），从 v2.1.x / v3.0.0 升级不涉及数据库结构变化；原有漫画、章节、图片、双封面、书架封面、阅读状态、导入任务与进度全部保留；旧章节的封面规则默认为「倒数第二张」（与 v2.0.1 缩略图一致），旧进度下次打开阅读后补齐百分比。v3.0 新增的系统分享接收入口（`ExternalImportActivity`）与打开方式随安装生效；旧书库若已有重复章节号会原样保留并在相关界面标注冲突，不强制改写，但新的插入 / 改号 / 空白话 / 重命名 / 恢复操作不会产生新的重复编号。v3.1.0 读取旧版更新偏好与旧缓存时自动兼容（旧缓存按备用 API 来源读取并重新校验，不参与新主渠道 304；旧限流状态没有则从零开始）；旧版（v3.0.0 及更早）不会主动读取 `version.json`，首次升级请从 GitHub Releases v3.1.0 附件下载覆盖安装，此后按双渠道流程检查。新增的批量导入、章节封面设置、章节 ZIP 导入与插入一话等入口仅在作者模式下显示。
+直接覆盖安装 `mancang-v3.2.0.apk`（同签名，v1.0.0 / v2.0.0 / v2.0.1 / v2.1.0 / v2.1.1 / v3.0.0 / v3.1.0 均可直接覆盖）：从 v1 / v2.0.x 首次启动自动执行 Room 迁移（1→2→3 或 2→3），从 v2.1.x / v3.0.0 / v3.1.0 升级不涉及数据库结构变化；原有漫画、章节、图片、双封面、书架封面、阅读状态、导入任务与进度全部保留；旧章节的封面规则默认为「倒数第二张」（与 v2.0.1 缩略图一致），旧进度下次打开阅读后补齐百分比。v3.0 新增的系统分享接收入口（`ExternalImportActivity`）与打开方式随安装生效；v3.2.0 新增的批量追加接收组件（`ExternalBatchAppendActivity`）与 `APPEND_CHAPTERS_V2` action 随安装生效，V1 保持兼容；旧书库若已有重复章节号会原样保留并在相关界面标注冲突，不强制改写，但新的插入 / 改号 / 空白话 / 重命名 / 恢复操作不会产生新的重复编号。v3.1.0 读取旧版更新偏好与旧缓存时自动兼容（旧缓存按备用 API 来源读取并重新校验，不参与新主渠道 304；旧限流状态没有则从零开始）；旧版（v3.0.0 及更早）不会主动读取 `version.json`，首次升级请从 GitHub Releases v3.2.0 附件下载覆盖安装，此后按双渠道流程检查。新增的批量导入、章节封面设置、章节 ZIP 导入与插入一话等入口仅在作者模式下显示。
 
 ---
 
@@ -278,6 +305,7 @@ Kotlin 2.0.21 · Jetpack Compose（BOM 2024.06.00，Material 3）· Navigation �
 app/src/main/java/com/mancang/shelf/
 ├─ MainActivity.kt            单 Activity，setContent { ManCangRoot() }；支持外部导入完成后打开目标作品
 ├─ ExternalImportActivity.kt  v3.0 外部单话导入入口（系统分享 / 打开方式 / V1 / 内部插入共用页面）
+├─ ExternalBatchAppendActivity.kt v3.2 外部批量追加章节 V2 入口（APPEND_CHAPTERS_V2；解析 → 互斥 / 作者门禁 → 选择已有作品 → 批量预览 → 回执）
 ├─ AppContainer.kt            手动依赖容器（db / imageStore / prefs / repo / backup / updateManager / importer）
 ├─ data/
 │  ├─ Entities.kt             Room 实体 + 查询投影（ComicCard、ShelfCard、ContinueInfo、HistoryItem、ChapterWithInfo…）+ ChapterCoverMode
@@ -285,8 +313,9 @@ app/src/main/java/com/mancang/shelf/
 │  ├─ AppDatabase.kt          数据库 version 3 + MIGRATION_1_2 + MIGRATION_2_3
 │  ├─ ImageStore.kt           图片导入、缩略图、封面/详情大图/章节封面保存、SHA-256、存储统计、孤立文件清理（排除 import_jobs）
 │  ├─ LibraryRepository.kt    全部业务规则（作者守卫、书架、阅读状态、双封面、章节封面、图片保存事务、回收站、进度与百分比）；v3.0 新增 `insertChapterTransactional` 插入 + 手动改号原子事务
-│  ├─ ComicImporter.kt        v2.1 批量导入：文件夹/ZIP/CBZ 扫描、预览候选、追加查重、任务 staging 与提交；v2.1.1 新增单话 `extractChapterZip` 与多选 ZIP 合并 `scanZipMultiple`、多压缩包任务 `archives`/`archiveIndex`
+│  ├─ ComicImporter.kt        v2.1 批量导入：文件夹/ZIP/CBZ 扫描、预览候选、追加查重、任务 staging 与提交；v2.1.1 新增单话 `extractChapterZip` 与多选 ZIP 合并 `scanZipMultiple`、多压缩包任务 `archives`/`archiveIndex`；v3.2 的 `scanZipMultiple(uris, chapterTitleOverrides)` 支持单话包标题覆盖，`ImportJob.preSkippedDuplicates` 将预览阶段已跳过的重复章节数带入提交结果
 │  ├─ ExternalImportContract.kt  v3.0 外部导入协议：动作 / extras / 格式判断 / 参数清洗 / V1 返回码
+│  ├─ ExternalBatchAppendContract.kt v3.2 外部批量追加协议：`APPEND_CHAPTERS_V2` 动作与组件常量、`ClipData` / `BOOK_TITLE` / `CHAPTER_TITLES` / `REQUEST_ID` 解析与校验、回执 extras 构造与消息清洗
 │  ├─ ExternalImporter.kt     v3.0 外部单话接收与预检：私有暂存、坏图与格式检查、单话 ZIP/CBZ 布局、会话清单与启动恢复
 │  ├─ ChapterContentDigest.kt v3.0 章节内容摘要（按最终页序的 SHA-256 组合）用于内容与顺序查重
 │  ├─ BackupManager.kt        备份导出/只读校验 inspect/恢复（schema 3，兼容 schema 1/2 与旧 covers/ 目录）；v3.0 恢复前检查同书重复章节号
@@ -303,7 +332,9 @@ app/src/main/java/com/mancang/shelf/
 └─ ui/
    ├─ AppRoot.kt              Screen 返回栈（含 ChapterCover / Import / v3.0 InternalImport）、authorOnly 拦截、模式切换弹栈、导入状态机根部持有、启动恢复未完成任务与外部暂存恢复
    ├─ ExternalImportScreen.kt v3.0 导入一话确认页 / 模式门禁 / 进度 / 结果页（排序、排除、选书、插入位置、章节序号、手动改号对话框、大图预览）
-   ├─ ExternalImportViewModel.kt v3.0 外部 / 应用内单话导入状态机：会话互斥、预览、确认校验、单事务提交、失败清理与中断恢复
+   ├─ ExternalImportViewModel.kt v3.0 外部 / 应用内单话导入状态机：会话互斥、预览、确认校验、单事务提交、失败清理与中断恢复；v3.2 修复 confirm 中 progress post 晚到覆盖 Success 终态的竞态
+   ├─ ExternalBatchAppendScreen.kt v3.2 外部批量追加页面：读者模式门禁、选书页（仅已有作品）、Loading、复用外部模式 `ImportPreviewScreen`
+   ├─ ExternalBatchAppendViewModel.kt v3.2 外部批量追加协调状态机：共用外部互斥锁、`BOOK_TITLE` 精确匹配 / 手选、作者模式门禁、取消与结果消费
    ├─ MainScreen.kt           底部三栏导航
    ├─ UiStates.kt             v2.1 页面状态保持（搜索词 / 排序 / 展开 / 滚动位置）
    ├─ AllComicsScreen.kt      全部漫画（搜索 / 拖动排序 / 「＋ 新建 / 导入」/ 未完成导入横幅）
@@ -313,21 +344,24 @@ app/src/main/java/com/mancang/shelf/
    ├─ ProfileScreen.kt        我的（新模式卡片、实时更新提示与失败旧缓存「上次发现」提示、关于与更新副标题同步、阅读记录）
    ├─ ReadingSettingsScreen.kt / DataManageScreen.kt
    ├─ AboutUpdateScreen.kt    v3.1 重写：动态版本、自动检查开关、检查/取消按钮、Idle/Checking/UpToDate/Available/Failed 状态、旧缓存标注、失败原因「查看原因」详情、忽略/取消忽略、官方发布页与受限 openUrl、双渠道隐私说明
-   ├─ ImportViewModel.kt + ImportPreviewScreen.kt   v2.1 导入预览、查重、进度与结果页
+   ├─ ImportViewModel.kt + ImportPreviewScreen.kt   v2.1 导入预览、查重、进度与结果页；v3.2 增加 `title` / `externalMode` 外部批量模式（隐藏暂停与备份恢复引导、文案改为返回来源 / 丢弃任务并返回等）、`scanAppendZipsWithTitles`、`discardActiveJob(onDone)`；`buildPlan` 将预览阶段重复跳过章节数写入 `preSkippedDuplicates`
    ├─ ChapterCoverScreen.kt   v2.1 章节封面设置页（3:4 裁剪预览 + 目录行小样）
    ├─ ComicEditorScreen.kt    编辑/新建漫画 + 详情页草稿预览
    ├─ PageEditScreen.kt + EditorViewModel.kt   图片管理与整话预览（保存保护、设为章节封面、从 ZIP 导入本章）
    ├─ TrashScreen.kt          回收站（恢复 / 彻底删除 / 清空；v3.0 恢复章节编号冲突提示）
    ├─ Common.kt / Widgets.kt  公共弹窗、封面回退、chapterCoverFor（章节封面规则）、progressLabel（百分比文案）、ContinueCard 等
    └─ theme/Theme.kt          Material 3 浅色/深色主题
-app/src/test/java/com/mancang/shelf/   128 个 JVM 单元测试（14 个测试类：UpdateEngineTest 36、UpdateProtocolTest 10、UpdateCheckCoordinatorTest 5、UpdateErrorClassifierTest 9、VersionCompareTest 8、BackupManifestTest 5、ExternalImportContractTest 4、ChapterNamingTest 6、ChapterNumberingTest 10、ImportRulesTest 8、NaturalOrderTest 6、ProgressResolverTest 6、ReaderLayoutTest 9、ReaderProgressTest 6）
+app/src/test/java/com/mancang/shelf/   136 个 JVM 单元测试（15 个测试类：UpdateEngineTest 36、UpdateProtocolTest 10、UpdateCheckCoordinatorTest 5、UpdateErrorClassifierTest 9、VersionCompareTest 8、BackupManifestTest 5、ExternalImportContractTest 4、ExternalBatchAppendContractTest 8、ChapterNamingTest 6、ChapterNumberingTest 10、ImportRulesTest 8、NaturalOrderTest 6、ProgressResolverTest 6、ReaderLayoutTest 9、ReaderProgressTest 6）
 .github/scripts/generate_version.py     v3.1 Pages 版本清单生成/校验脚本（仅标准库：fetch-latest / build / verify-latest，校验 APK 清单与签名指纹、SHA256、附件命名）
 .github/workflows/publish-version.yml   v3.1 Pages 发布工作流（release published / workflow_dispatch、签名校验、串行部署、部署前 verify-latest 防旧任务覆盖）
 site/index.html             v3.1 GitHub Pages 静态介绍页（无外部资源）
-release/                     APK（v1.0.0 ~ v3.1.0）与 SHA256SUMS.txt（7 行）
+release/                     APK（v1.0.0 ~ v3.2.0）与 SHA256SUMS.txt（8 行）
 ProjectPlan/                 计划书（projectplan2.0.txt、projectplan2.1.txt、projectplan3.0.txt、projectplan3.1.txt）
 docs/icon.png                应用图标原图
-app/src/main/AndroidManifest.xml  仅 INTERNET 权限；MainActivity + v3.0 ExternalImportActivity（SEND / SEND_MULTIPLE / VIEW / IMPORT_CHAPTER_V1，不注册 */*）
+docs/漫藏V1接口对接说明.md    V1 单章导入接口对接说明（含 Kotlin 示例、FileProvider、常见问题）
+docs/漫藏批量追加章节接口V2对接说明.md  v3.2 V2 批量追加接口对接说明（V1/V2 选择、协议、回执、回传时机、Kotlin/Java 示例、真机验证）
+docs/漫藏多话与多ZIP导入对接说明.md    应用内多话 / 多 ZIP 与外部接口选型说明
+app/src/main/AndroidManifest.xml  仅 INTERNET 权限；MainActivity + v3.0 ExternalImportActivity（SEND / SEND_MULTIPLE / VIEW / IMPORT_CHAPTER_V1）+ v3.2 ExternalBatchAppendActivity（APPEND_CHAPTERS_V2），不注册 */*
 ```
 
 ## 构建
@@ -335,7 +369,7 @@ app/src/main/AndroidManifest.xml  仅 INTERNET 权限；MainActivity + v3.0 Exte
 ```powershell
 $env:JAVA_HOME = "<JDK 17 路径>"
 $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools
-# 单元测试（128 个）
+# 单元测试（136 个）
 .\gradlew.bat :app:testDebugUnitTest
 # 签名 Release APK → app/build/outputs/apk/release/app-release.apk
 .\gradlew.bat :app:assembleRelease
@@ -346,9 +380,22 @@ $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools
 
 ## 测试与验证
 
-**JVM 单元测试（128 个，全部通过）**：`BackupManifestTest`(5)、`ExternalImportContractTest`(4)、`UpdateEngineTest`(36)、`UpdateProtocolTest`(10)、`UpdateCheckCoordinatorTest`(5)、`UpdateErrorClassifierTest`(9)、`VersionCompareTest`(8)、`ChapterNamingTest`(6)、`ChapterNumberingTest`(10)、`ImportRulesTest`(8)、`NaturalOrderTest`(6)、`ProgressResolverTest`(6)、`ReaderLayoutTest`(9)、`ReaderProgressTest`(6)。
+**JVM 单元测试（136 个，全部通过）**：`BackupManifestTest`(5)、`ExternalImportContractTest`(4)、`ExternalBatchAppendContractTest`(8)、`UpdateEngineTest`(36)、`UpdateProtocolTest`(10)、`UpdateCheckCoordinatorTest`(5)、`UpdateErrorClassifierTest`(9)、`VersionCompareTest`(8)、`ChapterNamingTest`(6)、`ChapterNumberingTest`(10)、`ImportRulesTest`(8)、`NaturalOrderTest`(6)、`ProgressResolverTest`(6)、`ReaderLayoutTest`(9)、`ReaderProgressTest`(6)。
 
 **真机实测**（联想 TB321FU 平板 `HA2CMD94`，Android 16 / API 36，1600×2560 @400dpi）：
+
+*v3.2.0 外部批量追加接口 V2 与 V1 回归（2026-12-22，最终 APK `cc08a3cf…` 覆盖安装到平板）*
+- **覆盖安装与版本**：`adb install -r release/mancang-v3.2.0.apk` 成功，`versionCode=8 / versionName=3.2.0`，同签名；`release/SHA256SUMS.txt` 8 行；APK 2,403,266 字节，SHA-256 `cc08a3cf161c49e95c77672a8c28bfae47d67ca3ebcbb852766ff3e73a6c138d`；`apksigner` 证书指纹 `603992de…6ff90b` 与旧版一致。
+- **V2 成功 / 标题覆盖 / 默认名**：3 包（`02_a.zip`、`03_b.zip`、`04_c.cbz`）+ 标题 `第2话 自定义标题A` / `第3话 应覆盖目录` / `null` → 预览 3 话 5 图；完成新增 3 话 5 图；发送端回执 `status=imported resultCode=-1 chapterCount=3 imageCount=5 skipped=0 requestId=v2ok001`，目标作品目录新话名和顺序正确。单包 `05_d.zip` 覆盖标题 → 1 话 2 图 `imported`；无 `CHAPTER_TITLES` 发 `08_g.zip`、`09_h.cbz` → 默认话名 `08_g` / `09_h`，新增 2 话 3 图 `imported`。
+- **V2 多话合集**：`10_multi.zip` 内含两个章节目录（`第06话 合集甲`、`第07话 合集乙`）并传 1 个 `CHAPTER_TITLES` → 预览提示「该压缩包解析出 2 话，已保留包内章节名，未使用 CHAPTER_TITLES 对应标题」，2 话 2 图；完成新增 2 话 2 图；回执 `imported chapterCount=2 imageCount=2 skipped=0 requestId=v2multi01`。
+- **V2 重复处理**：重发已导入三包 → 预览逐项标「与现有「…」内容完全相同：导入时跳过（不重复写入）」，完成「新增 0 话 · 0 张图片 / 跳过与现有内容完全相同的章节 3 话」；回执 `status=duplicate resultCode=1 chapterCount=0 imageCount=0 skipped=3 requestId=v2dup003 message=所选章节均与现有章节内容完全相同，已全部跳过`。部分重复（`02_a.zip` 重复 + 新包 `12_new.zip`）：本轮发现完成页未显示跳过数量且 `SKIPPED_CHAPTERS=0`，修复 `preSkippedDuplicates` 后重测：完成页显示「新增 1 话 · 1 张图片 / 跳过与现有内容完全相同的章节 1 话（不重复导入）」，回执 `status=imported resultCode=-1 chapterCount=1 imageCount=1 skipped=1 requestId=v2part02`。
+- **V2 取消 / 选择作品 / 非法输入**：预览取消 → `cancelled resultCode=0 chapterCount=0 imageCount=0 skipped=0`；`BOOK_TITLE=不存在的目标作品` → 进入「选择要追加的作品」页，提示无完全同名、搜索框预填、说明只追加已有作品不新建，取消回 `cancelled`；`BOOK_TITLE=V32V1Fi` 仅部分匹配 → 列表显示 `V32V1Fix` / `V32V1Fix2`，点选 `V32V1Fix2` 进入预览后取消 → `cancelled`；缺 `BOOK_TITLE` → 立即 `invalid_input`「批量追加接口 V2 需要提供 BOOK_TITLE 作为目标作品搜索词（只能追加到已有作品）」；2 包 1 标题 → 立即 `invalid_input` 数量不一致；设置 `Intent.data` → 立即 `invalid_input`「批量追加接口 V2 要求只通过 ClipData 传递文件，不要设置 Intent.data 或 Intent.type」；`readme.txt` 非 ZIP → 先显示应用内错误页「无法追加「readme.txt」/ 无法打开压缩包（不是有效的 ZIP / CBZ，或文件已损坏）」，点「返回来源」后回 `invalid_input` 及原因（`requestId=v2badzip`）。
+- **V2 启动方式与并发**：仅设置 Action `APPEND_CHAPTERS_V2` + `setPackage("com.mancang.shelf")`（不指定组件）用 `v2_probe` 正常打开预览并取消回 `cancelled`；首个 V2 预览持锁时再启动第二个 tester 实例（`FLAG_ACTIVITY_NEW_TASK|FLAG_ACTIVITY_MULTIPLE_TASK`）发送 `v2_probe` → 第二个请求立即返回 `status=busy resultCode=1 chapterCount=0 imageCount=0 skipped=0 requestId=v2busy06 message=已有另一份外部导入正在处理，请稍后重试`，随后取消首个预览正常回 `cancelled`，证明锁释放正常。
+- **V2 读者模式门禁**：在「我的」页切到读者模式（开关 checked=false，重启后仍为读者），发送 `v2_cancel` → 显示「需要作者模式」「收到 1 个压缩包 · 目标搜索词：《V32V1Fix2》」「切换到作者模式并继续 / 取消并返回来源」；点取消 → `cancelled resultCode=0 requestId=v2cancel04` 且不读包不写库；重发点「切换到作者模式并继续」→ 进入《V32V1Fix2》预览（1 话 2 图），预览取消 → `cancelled requestId=v2cancel04`；强停重开应用「我的」页确认为作者模式（开关 checked=true）。
+- **V2 查看作品与回执延迟**：完成页点「查看作品」打开目标作品详情，目录顺序正确；漫藏主界面覆盖在发送端上方，返回发送端后才收到 `imported` 回执（已在 V2 文档注明）。
+- **V1 竞态修复与回归**：本轮复现 V1「新建漫画并创建一话」提交后界面卡在「正在保存数据…」，但数据库已提交、发送端无回执；阶段日志显示 IO 线程先进入 `Stage.Success`，随后晚到的 `mainHandler.post` 进度把状态覆盖回 `Stage.Committing`。修复 `ExternalImportViewModel.confirm()` 3 处进度 post 守卫并在 Success 前清 `confirming`；修复后新建书 `V32V1Fix2`（`07_f.zip`，话名 `第一话 Ch1Fix2`，req `v1fix02`）显示「已新建漫画并导入一话 / 实际写入 1 张图片」并回 `imported resultCode=-1 imageCount=1 requestId=v1fix02`；最终 APK 上 V1 追加 `V1FinalCheck`（第13话末尾插入，1 张）回执仅含 V1 原字段 `REQUEST_ID/IMAGE_COUNT/STATUS`：`status=imported resultCode=-1 imageCount=1 requestId=v1final1`，无 V2 新增 extras。
+- **数据清理与恢复**：删除全部 6 本测试书（`V32BatchTarget`、`V32V1New`、`V32V1Diag`、`V32V1Diag2`、`V32V1Fix`、`V32V1Fix2`）并从回收站彻底删除（未动回收站原有历史项）；首页恢复 4 本原有作品（Star Under Sky / StarSea / StarSea_ZIP / 家政姐姐）；卸载 `com.mancang.v32tester`，删除 `/data/local/tmp` 测试样本与设备 `/sdcard/_dump.xml`、`/sdcard/_diag.png`，执行 `svc power stayon false` 恢复常亮设置；应用保持作者模式。
+- **未单独真机覆盖**：200 个压缩包上限、0/201 项、嵌套 Intent、`file://`/`http://`/本应用私有 authority、`CHAPTER_TITLES` 类型错误、`permission_denied` / `insufficient_space`、提交失败与提交后清理、进程回收、旋转、V1 与 V2 同时争锁、Android 8 模拟器 / 其他设备；详见 [`docs/漫藏批量追加章节接口V2对接说明.md`](docs/漫藏批量追加章节接口V2对接说明.md) 第 8 节。
 
 *v3.1.0 双渠道更新与无间隙阅读（2026-12-22，最终 APK `ddfc72e1…` 覆盖安装到平板）*
 - **覆盖升级与数据保留**：`adb install -r release/mancang-v3.1.0.apk` 成功，`versionCode=7 / versionName=3.1.0`，同签名；启动后首页 4 本漫画（Star Under Sky / StarSea / StarSea_ZIP / 家政姐姐）、阅读记录与设置保留。

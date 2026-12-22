@@ -135,6 +135,8 @@ data class ImportJob(
     val detailSourceId: String? = null,
     val detailExt: String? = null,
     val chapters: List<ImportJobChapter> = emptyList(),
+    /** 追加预览阶段已判为与现有章节内容完全相同、未写入任务的章节数（用于如实汇报跳过数量） */
+    val preSkippedDuplicates: Int = 0,
     val createdAt: Long = 0L,
     val committed: Boolean = false,
 ) {
@@ -199,6 +201,7 @@ data class ImportPlanInput(
     val detailSourceId: String? = null,
     val detailExt: String? = null,
     val chapters: List<ImportJobChapter> = emptyList(),
+    val preSkippedDuplicates: Int = 0,
 )
 
 /**
@@ -787,10 +790,19 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
      *  - 单话散图压缩包仍以包名作为话名（每个包一话）；带章节文件夹的压缩包保留其章节；
      *  - 任一压缩包损坏 / 加密 / 嵌套 / 路径不安全等致命问题会整体拒绝，并指出具体是哪个包；
      *  - 合并后的临时目录含 source_0.zip、source_1.zip…，提交任务时随目录一起保留。
+     *  - [chapterTitleOverrides] 为可选的外部批量追加标题覆盖（长度须与 [uris] 一致）：
+     *    仅对解析出恰好 1 话的压缩包覆盖其默认话名；多话合集保留包内章节目录名并追加提示。
      */
-    suspend fun scanZipMultiple(uris: List<Uri>): ScanResult = withContext(Dispatchers.IO) {
+    suspend fun scanZipMultiple(
+        uris: List<Uri>,
+        chapterTitleOverrides: List<String?>? = null,
+    ): ScanResult = withContext(Dispatchers.IO) {
         if (uris.isEmpty()) return@withContext ScanResult(ImportKind.ZIP, "", "多个压缩包", "", fatal = "没有选择压缩包")
-        if (uris.size == 1) return@withContext scanZip(uris[0], null)
+        val overrides = chapterTitleOverrides?.takeIf { it.size == uris.size }
+        fun overrideFor(index: Int): String? = overrides?.getOrNull(index)?.trim()?.takeIf { it.isNotEmpty() }
+        if (uris.size == 1) {
+            return@withContext applySingleArchiveTitleOverride(scanZip(uris[0], null), overrideFor(0))
+        }
         val scanDir = File(imageStore.importJobsDir, "scan_" + uuid16()).apply { mkdirs() }
         fun fail(msg: String): ScanResult {
             scanDir.deleteRecursively()
@@ -821,7 +833,17 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             archives.add(dest.absolutePath)
             names.add(displayName)
             one.issues.forEach { issues.add("「$displayName」$it") }
-            for (ch in one.chapters) {
+            val overrideTitle = overrideFor(i)
+            val scannedChapters = when {
+                overrideTitle != null && one.chapters.size == 1 ->
+                    listOf(one.chapters[0].copy(name = overrideTitle))
+                overrideTitle != null -> {
+                    issues.add("「$displayName」解析出 ${one.chapters.size} 话，已保留包内章节名，未使用 CHAPTER_TITLES 对应标题")
+                    one.chapters
+                }
+                else -> one.chapters
+            }
+            for (ch in scannedChapters) {
                 chapters.add(ch.copy(pages = ch.pages.map { p -> p.copy(archiveIndex = i) }))
             }
         }
@@ -839,6 +861,18 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             issues = issues,
             scanDir = scanDir.absolutePath,
             archives = archives,
+        )
+    }
+
+    /** 单包追加（外部批量接口只送 1 个压缩包也走这里）：仅单话包可被自定义标题覆盖。 */
+    private fun applySingleArchiveTitleOverride(one: ScanResult, overrideTitle: String?): ScanResult {
+        if (overrideTitle == null) return one
+        if (one.fatal != null || one.isMancangBackup || one.chapters.isEmpty()) return one
+        if (one.chapters.size == 1) {
+            return one.copy(chapters = listOf(one.chapters[0].copy(name = overrideTitle)))
+        }
+        return one.copy(
+            issues = one.issues + "该压缩包解析出 ${one.chapters.size} 话，已保留包内章节名，未使用 CHAPTER_TITLES 对应标题",
         )
     }
 
@@ -1060,6 +1094,7 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             detailSourceId = input.detailSourceId,
             detailExt = input.detailExt,
             chapters = input.chapters.filter { it.pages.isNotEmpty() },
+            preSkippedDuplicates = input.preSkippedDuplicates,
             createdAt = System.currentTimeMillis(),
         )
         writeJob(job)
@@ -1327,7 +1362,7 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
                     comicId = if (job.isAppend) job.comicId else existingComicForNew.firstOrNull()?.id ?: 0L,
                     newChapters = 0,
                     newPages = 0,
-                    skippedDuplicates = skipped,
+                    skippedDuplicates = job.preSkippedDuplicates + dupSkipped,
                     failedPages = failedPages,
                     notes = notes,
                 )
@@ -1489,7 +1524,7 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             comicId = targetComicId,
             newChapters = newChapters,
             newPages = newPages,
-            skippedDuplicates = skipped,
+            skippedDuplicates = job.preSkippedDuplicates + dupSkipped,
             failedPages = failedPages,
             notes = notes,
         )

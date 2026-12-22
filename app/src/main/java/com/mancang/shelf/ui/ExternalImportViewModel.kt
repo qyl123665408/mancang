@@ -1073,7 +1073,9 @@ class ExternalImportViewModel(
                     repo.requireAuthor()
                     withContext(Dispatchers.IO) {
                         mainHandler.post {
-                            if (gen == generation) stage = Stage.Committing("正在核对目标书与重复内容…", 0.15f)
+                            if (gen == generation && confirming && stage is Stage.Committing) {
+                                stage = Stage.Committing("正在核对目标书与重复内容…", 0.15f)
+                            }
                         }
                         // 提交前在互斥区再次查重（换书/目录变化也能拦住）
                         if (targetId > 0L) {
@@ -1122,7 +1124,9 @@ class ExternalImportViewModel(
                             }
                             pagesNow.forEachIndexed { i, p ->
                                 mainHandler.post {
-                                    if (gen == generation) stage = Stage.Committing("正在写入图片 ${i + 1} / ${pagesNow.size}…", 0.2f + 0.5f * (i.toFloat() / pagesNow.size))
+                                    if (gen == generation && confirming && stage is Stage.Committing) {
+                                        stage = Stage.Committing("正在写入图片 ${i + 1} / ${pagesNow.size}…", 0.2f + 0.5f * (i.toFloat() / pagesNow.size))
+                                    }
                                 }
                                 val dst = repo.imageStore.pageFile(finalNames[i])
                                 if (p.sourceKind == "zip") {
@@ -1155,7 +1159,9 @@ class ExternalImportViewModel(
                                 contentDigest = digest,
                             )
                             mainHandler.post {
-                                if (gen == generation) stage = Stage.Committing("正在保存数据…", 0.8f)
+                                if (gen == generation && confirming && stage is Stage.Committing) {
+                                    stage = Stage.Committing("正在保存数据…", 0.8f)
+                                }
                             }
                             val res = repo.insertChapterTransactional(insertReq)
                             dbCommitted = true

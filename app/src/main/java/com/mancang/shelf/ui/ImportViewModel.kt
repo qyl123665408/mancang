@@ -155,6 +155,10 @@ class ImportViewModel(
     /** 追加章节：一次选多个 ZIP / CBZ，合并成一个追加预览（单话散图包仍以包名作话名）。 */
     fun scanAppendZips(comicId: Long, uris: List<Uri>) = scanAppend(comicId) { importer.scanZipMultiple(uris) }
 
+    /** 外部批量追加接口 V2：多个压缩包 + 与 uris 等长的可选话名覆盖（单话包生效）。 */
+    fun scanAppendZipsWithTitles(comicId: Long, uris: List<Uri>, chapterTitles: List<String?>) =
+        scanAppend(comicId) { importer.scanZipMultiple(uris, chapterTitles) }
+
     private fun scanAppend(comicId: Long, block: suspend () -> ScanResult) {
         cancelWork(keepJob = false)
         discardPreviewScan()
@@ -342,6 +346,9 @@ class ImportViewModel(
 
     private fun buildPlan(e: ImportEditing): ImportPlanInput {
         val mode = if (e.isAppend) ImportJob.MODE_APPEND else ImportJob.MODE_NEW
+        val skippedByDuplicates = if (e.isAppend) {
+            e.includedChapters.count { it.check?.contentDuplicateOf != null && !it.forceImport }
+        } else 0
         val chapters = e.includedChapters
             .filterNot { c -> e.isAppend && c.check?.contentDuplicateOf != null && !c.forceImport }
             .map { c ->
@@ -367,6 +374,7 @@ class ImportViewModel(
             detailSourceId = detail?.sourceId,
             detailExt = detail?.ext,
             chapters = chapters,
+            preSkippedDuplicates = skippedByDuplicates,
         )
     }
 
@@ -497,15 +505,23 @@ class ImportViewModel(
         }
     }
 
-    /** 丢弃当前未完成任务。 */
-    fun discardActiveJob() {
-        val id = activeJobId ?: return
+    /** 丢弃当前未完成任务；[onDone] 在任务文件清理完成后回调（外部批量接口用于等清理完成再返回结果）。 */
+    fun discardActiveJob(onDone: (() -> Unit)? = null) {
+        val id = activeJobId
+        if (id == null) {
+            onDone?.invoke()
+            return
+        }
         cancelWork(keepJob = false)
         viewModelScope.launch {
-            importer.discardJob(id)
-            if (activeJobId == id) activeJobId = null
-            StorageStatsCache.invalidate()
-            if (stage !is Stage.Done) stage = Stage.Idle
+            try {
+                importer.discardJob(id)
+            } finally {
+                if (activeJobId == id) activeJobId = null
+                StorageStatsCache.invalidate()
+                if (stage !is Stage.Done) stage = Stage.Idle
+                onDone?.invoke()
+            }
         }
     }
 

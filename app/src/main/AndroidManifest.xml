@@ -140,6 +140,25 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!--
+            3.2 外部「批量追加章节」接口 V2 入口（标准启动实例）：
+            - 显式 ComponentName = com.mancang.shelf / com.mancang.shelf.ExternalBatchAppendActivity；
+            - 或 action = com.mancang.shelf.action.APPEND_CHAPTERS_V2 + setPackage("com.mancang.shelf")；
+            - 只接收 ClipData 中的 ZIP / CBZ content:// 文件，只追加到用户选定的已有作品，不静默写入。
+        -->
+        <activity
+            android:name=".ExternalBatchAppendActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|smallestScreenSize"
+            android:exported="true"
+            android:launchMode="standard"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="com.mancang.shelf.action.APPEND_CHAPTERS_V2" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>

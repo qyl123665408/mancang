@@ -92,11 +92,15 @@ fun ImportPreviewScreen(
     onBack: () -> Unit,
     onOpenComic: (Long) -> Unit,
     onOpenRestore: () -> Unit,
+    title: String = "批量导入",
+    externalMode: Boolean = false,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val stage = vm.stage
 
-    BackHandler(enabled = stage !is ImportViewModel.Stage.Working) {
+    BackHandler(enabled = externalMode || stage !is ImportViewModel.Stage.Working) {
+        if (stage is ImportViewModel.Stage.Working) return@BackHandler
+        if (externalMode && stage is ImportViewModel.Stage.Failed && stage.hasJob) return@BackHandler
         when (stage) {
             is ImportViewModel.Stage.Done -> { vm.resetToIdle(); onBack() }
             is ImportViewModel.Stage.Preview -> { vm.leavePreview(); onBack() }
@@ -109,7 +113,7 @@ fun ImportPreviewScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("批量导入", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     if (stage !is ImportViewModel.Stage.Working && stage !is ImportViewModel.Stage.Done) {
                         IconButton(onClick = {
@@ -134,22 +138,26 @@ fun ImportPreviewScreen(
                     Spacer(Modifier.height(14.dp))
                     Text(stage.sourceLabel, style = MaterialTheme.typography.bodyMedium)
                 }
-                is ImportViewModel.Stage.Preview -> PreviewBody(stage.scan, vm, repo, onOpenRestore, onBack)
-                is ImportViewModel.Stage.Working -> WorkingBody(stage, onPause = { vm.cancelWork(keepJob = true) })
-                is ImportViewModel.Stage.Failed -> FailedBody(stage, vm, onBack)
+                is ImportViewModel.Stage.Preview -> PreviewBody(stage.scan, vm, repo, onOpenRestore, onBack, externalMode)
+                is ImportViewModel.Stage.Working -> WorkingBody(
+                    stage,
+                    onPause = if (externalMode) null else ({ vm.cancelWork(keepJob = true) }),
+                    externalMode = externalMode,
+                )
+                is ImportViewModel.Stage.Failed -> FailedBody(stage, vm, onBack, externalMode)
                 is ImportViewModel.Stage.Done -> DoneBody(stage, onBack = onBack, onOpenComic = {
                     vm.resetToIdle()
                     onOpenComic(it)
-                })
+                }, externalMode = externalMode)
             }
         }
     }
 }
 
 @Composable
-private fun WorkingBody(stage: ImportViewModel.Stage.Working, onPause: () -> Unit) {
+private fun WorkingBody(stage: ImportViewModel.Stage.Working, onPause: (() -> Unit)?, externalMode: Boolean = false) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("正在导入", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(if (externalMode) "正在批量追加章节" else "正在导入", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(14.dp))
         if (stage.progress != null) {
             LinearProgressIndicator(progress = { stage.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
@@ -161,26 +169,40 @@ private fun WorkingBody(stage: ImportViewModel.Stage.Working, onPause: () -> Uni
         Spacer(Modifier.height(12.dp))
         Text(stage.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(20.dp))
-        Text(
-            "导入完成前请不要退出应用。也可点下面「暂停」：已暂存的话会保留，之后可在「全部漫画」顶部横幅或「我的 → 数据管理」继续或丢弃。",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(onClick = onPause) { Text("暂停并保留任务") }
+        if (externalMode) {
+            Text(
+                "正在写入章节，请保持应用在前台；完成后会返回调用方。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                "导入完成前请不要退出应用。也可点下面「暂停」：已暂存的话会保留，之后可在「全部漫画」顶部横幅或「我的 → 数据管理」继续或丢弃。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (onPause != null) {
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(onClick = onPause) { Text("暂停并保留任务") }
+            }
+        }
     }
 }
 
 @Composable
-private fun FailedBody(stage: ImportViewModel.Stage.Failed, vm: ImportViewModel, onBack: () -> Unit) {
+private fun FailedBody(stage: ImportViewModel.Stage.Failed, vm: ImportViewModel, onBack: () -> Unit, externalMode: Boolean = false) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("导入未完成", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+        Text(if (externalMode) "追加未完成" else "导入未完成", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
         Spacer(Modifier.height(10.dp))
         Text(stage.message, style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(8.dp))
         if (stage.hasJob) {
             Text(
-                "任务已保存在本机，已导入到书库的章节不会重复写入；可以继续、丢弃或返回。",
+                if (externalMode) {
+                    "任务已保存在本机，已暂存的章节不会重复写入；可以继续或丢弃任务后返回来源。"
+                } else {
+                    "任务已保存在本机，已导入到书库的章节不会重复写入；可以继续、丢弃或返回。"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -190,20 +212,32 @@ private fun FailedBody(stage: ImportViewModel.Stage.Failed, vm: ImportViewModel,
             Button(onClick = { vm.continueActiveJob() }) { Text("继续导入") }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { vm.discardActiveJob(); onBack() }) { Text("丢弃任务") }
-                OutlinedButton(onClick = { vm.resetToIdle(); onBack() }) { Text("稍后再处理") }
+                OutlinedButton(onClick = {
+                    if (externalMode) vm.discardActiveJob(onDone = onBack)
+                    else { vm.discardActiveJob(); onBack() }
+                }) { Text(if (externalMode) "丢弃任务并返回" else "丢弃任务") }
+                if (!externalMode) {
+                    OutlinedButton(onClick = { vm.resetToIdle(); onBack() }) { Text("稍后再处理") }
+                }
             }
         } else {
-            Button(onClick = { vm.resetToIdle(); onBack() }) { Text("返回重新选择") }
+            Button(onClick = { vm.resetToIdle(); onBack() }) { Text(if (externalMode) "返回来源" else "返回重新选择") }
         }
     }
 }
 
 @Composable
-private fun DoneBody(stage: ImportViewModel.Stage.Done, onBack: () -> Unit, onOpenComic: (Long) -> Unit) {
+private fun DoneBody(stage: ImportViewModel.Stage.Done, onBack: () -> Unit, onOpenComic: (Long) -> Unit, externalMode: Boolean = false) {
     val r = stage.result
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(if (r.alreadyCommitted) "该任务此前已导入完成" else "导入完成", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+        Text(
+            when {
+                r.alreadyCommitted -> "该任务此前已导入完成"
+                externalMode -> "批量追加完成"
+                else -> "导入完成"
+            },
+            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary,
+        )
         Spacer(Modifier.height(12.dp))
         if (r.alreadyCommitted) {
             Text("已提交过的任务不会重复写入；可以返回查看作品。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -228,7 +262,7 @@ private fun DoneBody(stage: ImportViewModel.Stage.Done, onBack: () -> Unit, onOp
         Spacer(Modifier.height(20.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (r.comicId > 0L) Button(onClick = { onOpenComic(r.comicId) }) { Text("查看作品") }
-            OutlinedButton(onClick = onBack) { Text("返回") }
+            OutlinedButton(onClick = onBack) { Text(if (externalMode) "返回来源" else "返回") }
         }
     }
 }
@@ -240,11 +274,15 @@ private fun PreviewBody(
     repo: com.mancang.shelf.data.LibraryRepository,
     onOpenRestore: () -> Unit,
     onBack: () -> Unit,
+    externalMode: Boolean = false,
 ) {
-    // 致命错误：只显示原因与「重新选择」
+    // 致命错误：只显示原因与返回 / 重新选择
     if (scan.fatal != null) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("无法导入「${scan.sourceName}」", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+            Text(
+                if (externalMode) "无法追加「${scan.sourceName}」" else "无法导入「${scan.sourceName}」",
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error,
+            )
             Spacer(Modifier.height(10.dp))
             Text(scan.fatal, style = MaterialTheme.typography.bodyMedium)
             if (scan.issues.isNotEmpty()) {
@@ -252,7 +290,7 @@ private fun PreviewBody(
                 scan.issues.take(12).forEach { Text("· $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             Spacer(Modifier.height(20.dp))
-            Button(onClick = { vm.leavePreview(); onBack() }) { Text("重新选择") }
+            Button(onClick = { vm.leavePreview(); onBack() }) { Text(if (externalMode) "返回来源" else "重新选择") }
         }
         return
     }
@@ -261,14 +299,23 @@ private fun PreviewBody(
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Text("这是「漫藏」的备份文件", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(10.dp))
-            Text(
-                "「${scan.sourceName}」里包含漫藏的备份清单，不是漫画文件夹。请到「我的 → 数据管理 → 从备份恢复」恢复它，那里会先校验版本、重复项与空间再写入。",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Spacer(Modifier.height(20.dp))
-            Button(onClick = { vm.leavePreview(); onOpenRestore() }) { Text("前往从备份恢复") }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { vm.leavePreview(); onBack() }) { Text("取消") }
+            if (externalMode) {
+                Text(
+                    "「${scan.sourceName}」里包含漫藏的备份清单，不是可用于追加章节的漫画压缩包。请让发送方改为发送章节 ZIP / CBZ。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(20.dp))
+                Button(onClick = { vm.leavePreview(); onBack() }) { Text("返回来源") }
+            } else {
+                Text(
+                    "「${scan.sourceName}」里包含漫藏的备份清单，不是漫画文件夹。请到「我的 → 数据管理 → 从备份恢复」恢复它，那里会先校验版本、重复项与空间再写入。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(20.dp))
+                Button(onClick = { vm.leavePreview(); onOpenRestore() }) { Text("前往从备份恢复") }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { vm.leavePreview(); onBack() }) { Text("取消") }
+            }
         }
         return
     }
