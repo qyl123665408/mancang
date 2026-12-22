@@ -130,7 +130,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: github-pages
-          path: dist
+          path: pages_artifact
 
       - name: Verify artifact still matches latest formal release
         id: freshness
@@ -138,6 +138,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # upload-pages-artifact 上传的是包含 index.html + version.json 的 artifact.tar，
+          # download-artifact 下载后仍是 tar 包，先解包到 dist 再比对 latest。
+          mkdir -p dist
+          tar -xf pages_artifact/artifact.tar -C dist
+          ls -la dist
+          test -f dist/version.json
           SAME="$(python3 .github/scripts/generate_version.py verify-latest --repo "${{ github.repository }}" --token-env GITHUB_TOKEN --manifest dist/version.json)"
           echo "same=$SAME" >> "$GITHUB_OUTPUT"
           if [ "$SAME" != "true" ]; then
