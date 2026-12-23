@@ -62,6 +62,15 @@ class UserPreferences(context: Context) : UpdateStorage {
         _readerStartImmersive.value = value
     }
 
+    /** 3.4：全集自动播放速度档位：0 慢 50 / 1 标准 100 / 2 快 160 dp/s（默认标准） */
+    private val _autoReadSpeed = MutableStateFlow(prefs.getInt(KEY_AUTO_READ_SPEED, 1).coerceIn(0, 2))
+    val autoReadSpeed: StateFlow<Int> = _autoReadSpeed.asStateFlow()
+    fun setAutoReadSpeed(value: Int) {
+        val v = value.coerceIn(0, 2)
+        prefs.edit().putInt(KEY_AUTO_READ_SPEED, v).apply()
+        _autoReadSpeed.value = v
+    }
+
     private val _updateAuto = MutableStateFlow(prefs.getBoolean(KEY_UPDATE_AUTO, false))
     val updateAuto: StateFlow<Boolean> = _updateAuto.asStateFlow()
     fun setUpdateAuto(value: Boolean) {
@@ -193,6 +202,7 @@ class UserPreferences(context: Context) : UpdateStorage {
         const val KEY_APP_MODE = "app_mode"
         const val KEY_READER_BG = "reader_bg"
         const val KEY_READER_IMMERSIVE = "reader_immersive"
+        const val KEY_AUTO_READ_SPEED = "reader_auto_speed"
         const val KEY_UPDATE_AUTO = "update_auto"
         const val KEY_LAST_UPDATE_CHECK = "update_last_check"
         const val KEY_UPDATE_LAST_TRY = "update_last_try"

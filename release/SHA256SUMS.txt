@@ -1,3 +1,4 @@
+3736bce6ed941dd4aeb78ae09977efec641447c2d3ac234c80196fab40340880  mancang-v3.4.0.apk
 05ab19e2ca9471d860b6786e1564a18f8e584631ba1b4ca5a71eaa4fbca168db  mancang-v3.3.0.apk
 cc08a3cf161c49e95c77672a8c28bfae47d67ca3ebcbb852766ff3e73a6c138d  mancang-v3.2.0.apk
 ddfc72e1aedcd825119b82c2b4ac3fbffcbe8ade06fdbd381def74a6eb5223d4  mancang-v3.1.0.apk

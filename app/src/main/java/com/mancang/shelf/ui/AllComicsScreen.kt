@@ -90,6 +90,7 @@ fun AllComicsScreen(
     onCreateComic: () -> Unit,
     onImportFolder: () -> Unit,
     onImportZip: () -> Unit,
+    onImportOneClickZip: () -> Unit = {},
     onResumeImport: () -> Unit,
     onDiscardImport: () -> Unit,
 ) {
@@ -165,6 +166,7 @@ fun AllComicsScreen(
                 SheetAction("新建漫画（手动添加章节与图片）") { fabMenuOpen = false; onCreateComic() },
                 SheetAction("从文件夹导入（每章一个文件夹）") { fabMenuOpen = false; onImportFolder() },
                 SheetAction("从 ZIP / CBZ 压缩包导入") { fabMenuOpen = false; onImportZip() },
+            SheetAction("一键导入 ZIP（追加到已有漫画，按文件名话号定位空位）") { fabMenuOpen = false; onImportOneClickZip() },
             ),
             onDismiss = { fabMenuOpen = false },
         )
@@ -221,6 +223,7 @@ fun AllComicsScreen(
                 onCreate = onCreateComic,
                 onImportFolder = onImportFolder,
                 onImportZip = onImportZip,
+                onImportOneClickZip = onImportOneClickZip,
                 pendingJob = pendingJob,
                 onResumeImport = onResumeImport,
                 onDiscardImport = onDiscardImport,
@@ -372,6 +375,7 @@ private fun EmptyAllComics(
     onCreate: () -> Unit,
     onImportFolder: () -> Unit,
     onImportZip: () -> Unit,
+    onImportOneClickZip: () -> Unit,
     pendingJob: ImportJob?,
     onResumeImport: () -> Unit,
     onDiscardImport: () -> Unit,
@@ -400,6 +404,7 @@ private fun EmptyAllComics(
                 TextButton(onClick = onCreate) { Text("新建漫画") }
                 TextButton(onClick = onImportFolder) { Text("从文件夹导入") }
                 TextButton(onClick = onImportZip) { Text("从 ZIP / CBZ 导入") }
+                TextButton(onClick = onImportOneClickZip) { Text("一键导入 ZIP 到已有漫画") }
             }
         } else {
             Text(

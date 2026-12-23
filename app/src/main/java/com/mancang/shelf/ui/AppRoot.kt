@@ -45,6 +45,8 @@ sealed interface Screen {
     data class Editor(val chapterId: Long) : Screen
     data class EditPreview(val chapterId: Long) : Screen
     data class Reader(val comicId: Long, val chapterId: Long) : Screen
+    /** 3.4：全集连续阅读与自动播放（独立页面，不改普通单话阅读） */
+    data class FullReader(val comicId: Long) : Screen
     data object Trash : Screen
     data object DataManage : Screen
     data object ReadingSettings : Screen
@@ -60,6 +62,8 @@ sealed interface Screen {
 
     /** 2.1：批量导入预览 / 进度页（仅作者） */
     data object Import : Screen
+    /** 3.4：ZIP 一键定位追加（选包 → [选书] → 预览 → 严格空位写入） */
+    data object OneClickImport : Screen
 
     /** 3.0：应用内插入一话（图片 / 单话 ZIP，共用外部导入确认页） */
     data object InternalImport : Screen
@@ -79,7 +83,7 @@ private data class InternalImportRequest(
  * 不展示备份 / 恢复 / 回收站 / 清理入口（备份与仓库层同样有作者守卫）。
  */
 private fun Screen.authorOnly(): Boolean = when (this) {
-    is Screen.Editor, is Screen.EditPreview, is Screen.ComicEditor, Screen.Trash, is Screen.ChapterCover, Screen.Import, Screen.InternalImport -> true
+    is Screen.Editor, is Screen.EditPreview, is Screen.ComicEditor, Screen.Trash, is Screen.ChapterCover, Screen.Import, Screen.OneClickImport, Screen.InternalImport -> true
     else -> false
 }
 
@@ -118,6 +122,12 @@ fun ManCangRoot(
         key = "bulk_import",
         factory = viewModelFactory { initializer { ImportViewModel(repo, importer) } },
     )
+    // 3.4：ZIP 一键定位导入状态机（与旧批量追加流程隔离）
+    val oneClickVm: OneClickImportViewModel = viewModel(
+        key = "one_click_import",
+        factory = viewModelFactory { initializer { OneClickImportViewModel(repo, importer) } },
+    )
+    var oneClickTargetComicId by remember { mutableStateOf<Long?>(null) }
 
     // 底部导航当前栏、书架排序方式与三栏的列表 / 搜索状态提升到根部保存：进入详情 / 阅读 / 设置再返回时不会丢失
     var mainTab by rememberSaveable { mutableIntStateOf(0) }
@@ -144,6 +154,16 @@ fun ManCangRoot(
     }
     fun pop() {
         if (stack.size > 1) stack.removeAt(stack.lastIndex)
+    }
+
+    // 3.4：一键定位压缩包选择器（详情入口带目标作品；全部漫画入口先选包再选书；预览里「重新选择」沿用当前目标）
+    val oneClickZipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val target = oneClickTargetComicId
+        oneClickTargetComicId = null
+        if (uris.isNotEmpty()) {
+            if (target != null) oneClickVm.scanFor(target, uris) else oneClickVm.startSelecting(uris)
+            if (stack.lastOrNull() != Screen.OneClickImport) push(Screen.OneClickImport)
+        }
     }
 
     fun refreshPending() {
@@ -289,6 +309,10 @@ fun ManCangRoot(
                     appendComicId = null
                     zipPicker.launch(arrayOf("application/zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/octet-stream", "*/*"))
                 },
+                onImportOneClickZip = {
+                    oneClickTargetComicId = null
+                    oneClickZipPicker.launch(arrayOf("application/zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/octet-stream", "*/*"))
+                },
                 onResumeImport = {
                     pendingJob?.let { job ->
                         importVm.resumeJob(job.id)
@@ -311,8 +335,10 @@ fun ManCangRoot(
                 backup = backup,
                 isAuthor = isAuthor,
                 uiState = uiState.detail(current.comicId),
+                autoThumbs = container.chapterAutoThumb,
                 onBack = { pop() },
                 onOpenReader = { comicId, chapterId -> push(Screen.Reader(comicId, chapterId)) },
+                onOpenFullReader = { comicId -> push(Screen.FullReader(comicId)) },
                 onOpenChapter = { push(Screen.Editor(it)) },
                 onOpenChapterCover = { push(Screen.ChapterCover(it)) },
                 onAppendFolder = { comicId ->
@@ -322,6 +348,10 @@ fun ManCangRoot(
                 onAppendZip = { comicId ->
                     appendComicId = comicId
                     multiZipPicker.launch(arrayOf("application/zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/octet-stream", "*/*"))
+                },
+                onOneClickZip = { comicId ->
+                    oneClickTargetComicId = comicId
+                    oneClickZipPicker.launch(arrayOf("application/zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/octet-stream", "*/*"))
                 },
                 onEditComic = { push(Screen.ComicEditor(it)) },
                 onInsertImages = { comicId, anchor, locked ->
@@ -359,6 +389,7 @@ fun ManCangRoot(
                 chapterId = current.chapterId,
                 repo = repo,
                 imageStore = imageStore,
+                autoThumbs = container.chapterAutoThumb,
                 onBack = { pop() },
             )
 
@@ -374,6 +405,40 @@ fun ManCangRoot(
                 onOpenRestore = {
                     pop()
                     push(Screen.DataManage)
+                },
+            )
+
+            is Screen.FullReader -> FullReaderScreen(
+                comicId = current.comicId,
+                repo = repo,
+                onBack = { pop() },
+            )
+
+            Screen.OneClickImport -> OneClickImportScreen(
+                vm = oneClickVm,
+                repo = repo,
+                imageStore = imageStore,
+                onBack = {
+                    oneClickVm.discardAndIdle()
+                    pop()
+                },
+                onOpenComic = { id ->
+                    oneClickVm.discardAndIdle()
+                    if (stack.isNotEmpty() && stack.last() == Screen.OneClickImport) stack.removeAt(stack.lastIndex)
+                    push(Screen.Detail(id))
+                },
+                onReselect = {
+                    val p = oneClickVm.stage as? OneClickStage.Preview
+                    if (p != null) {
+                        oneClickTargetComicId = p.preview.targetComicId
+                        oneClickZipPicker.launch(arrayOf("application/zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/octet-stream", "*/*"))
+                    }
+                },
+                onUseBatchAppend = { targetId, uris ->
+                    oneClickVm.discardAndIdle()
+                    importVm.scanAppendZips(targetId, uris)
+                    if (stack.isNotEmpty() && stack.last() == Screen.OneClickImport) stack.removeAt(stack.lastIndex)
+                    push(Screen.Import)
                 },
             )
 

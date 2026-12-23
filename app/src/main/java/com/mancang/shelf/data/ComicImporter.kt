@@ -12,6 +12,7 @@ import com.mancang.shelf.util.BatchPlacement
 import com.mancang.shelf.util.ChapterNumbering
 import com.mancang.shelf.util.ImportRules
 import com.mancang.shelf.util.NaturalOrder
+import com.mancang.shelf.util.VacantChapterPlacement
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -75,6 +76,8 @@ data class ScanResult(
     val scanDir: String? = null,
     /** 多 ZIP 合并扫描（追加章节时一次选多个压缩包）时各个临时压缩包的绝对路径，按 ScanPage.archiveIndex 索引；空表示单来源（见 sourceRef） */
     val archives: List<String> = emptyList(),
+    /** 3.4：多 ZIP 扫描时各压缩包来自系统文件选择器的原始显示名（与 archiveIndex 对齐），用于一键定位识别话号 */
+    val archiveDisplayNames: List<String> = emptyList(),
 )
 
 /** 单话编辑页「从 ZIP 导入本章」的提取结果：pages 已写入 library 并生成缩略图；fatal 非空表示整包被拒绝。 */
@@ -119,6 +122,12 @@ data class ImportJobChapter(
     val failedPages: List<String> = emptyList(),
     /** 3.3：追加时指定的目标章节序号（第几话位置）；null 表示按原逻辑追加到末尾 */
     val targetNumber: Long? = null,
+    /** 3.4：ZIP 一键定位时从压缩包文件名识别出的话号（未定位为 null） */
+    val sourceNumber: Long? = null,
+    /** 3.4：话号来源：explicit=明确第N话/Chapter N；pure_number=纯数字文件名候选；null=未定位/旧任务 */
+    val sourceNumberConfidence: String? = null,
+    /** 3.4：原压缩包显示名（任务恢复与结果说明用） */
+    val sourceName: String? = null,
 ) {
     companion object {
         const val STATUS_PENDING = "pending"
@@ -150,6 +159,8 @@ data class ImportJob(
     val preSkippedDuplicates: Int = 0,
     /** 3.3：使用按第几话位置插入时的目标作品目录快照；null 表示沿用旧版末尾追加 */
     val placementSnapshot: List<PlacementSnapshotEntry>? = null,
+    /** 3.4：placementStrategy="vacant" 表示 ZIP 一键定位的严格空位插入（不改已有章节号）；null=旧逻辑 */
+    val placementStrategy: String? = null,
     val createdAt: Long = 0L,
     val committed: Boolean = false,
 ) {
@@ -160,6 +171,9 @@ data class ImportJob(
         const val MODE_APPEND = "append"
         const val KIND_FOLDER = "folder"
         const val KIND_ZIP = "zip"
+        const val STRATEGY_VACANT = "vacant"
+        const val CONFIDENCE_EXPLICIT = "explicit"
+        const val CONFIDENCE_PURE_NUMBER = "pure_number"
     }
 }
 
@@ -217,6 +231,8 @@ data class ImportPlanInput(
     val preSkippedDuplicates: Int = 0,
     /** 3.3：非空表示本次使用了「指定第几话位置」插入，提交时按快照核对目录并顺延已有编号 */
     val placementSnapshot: List<PlacementSnapshotEntry>? = null,
+    /** 3.4：ImportJob.STRATEGY_VACANT 时使用严格空位插入且不改已有章节号 */
+    val placementStrategy: String? = null,
 )
 
 /**
@@ -816,7 +832,9 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
         val overrides = chapterTitleOverrides?.takeIf { it.size == uris.size }
         fun overrideFor(index: Int): String? = overrides?.getOrNull(index)?.trim()?.takeIf { it.isNotEmpty() }
         if (uris.size == 1) {
+            val singleName = queryDisplayName(uris[0])?.takeIf { it.isNotBlank() } ?: "漫画1.zip"
             return@withContext applySingleArchiveTitleOverride(scanZip(uris[0], null), overrideFor(0))
+                .copy(archiveDisplayNames = listOf(singleName))
         }
         val scanDir = File(imageStore.importJobsDir, "scan_" + uuid16()).apply { mkdirs() }
         fun fail(msg: String): ScanResult {
@@ -876,6 +894,7 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             issues = issues,
             scanDir = scanDir.absolutePath,
             archives = archives,
+            archiveDisplayNames = names,
         )
     }
 
@@ -1111,6 +1130,7 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             chapters = input.chapters.filter { it.pages.isNotEmpty() },
             preSkippedDuplicates = input.preSkippedDuplicates,
             placementSnapshot = input.placementSnapshot,
+            placementStrategy = input.placementStrategy,
             createdAt = System.currentTimeMillis(),
         )
         writeJob(job)
@@ -1372,7 +1392,7 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             if (dupSkipped > 0) {
                 runCatching { writeJob(job.copy(committed = true)) }
                 runCatching { dir.deleteRecursively() }
-                if (existingComic != null) notes.add(0, "已追加到《${existingComic.title}》末尾")
+                if (existingComic != null) notes.add(0, if (job.placementStrategy == ImportJob.STRATEGY_VACANT) "已按 ZIP 一键定位核对《${existingComic.title}》（所选章节无新增）" else "已追加到《${existingComic.title}》末尾")
                 notes.add("本次没有新增章节：所选章节均与现有章节重复，已全部跳过")
                 return ImportCommitResult(
                     comicId = if (job.isAppend) job.comicId else existingComicForNew.firstOrNull()?.id ?: 0L,
@@ -1410,8 +1430,28 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             if (computed.hasTarget) placementPlan = computed
         }
 
+        // 4.4b) 3.4：ZIP 一键定位 —— 严格空位插入：重读目标书，核对快照并按最新目录重新规划；有冲突 / 错误立即停止（尚未复制任何文件）
+        var vacantPlan: VacantChapterPlacement.Plan? = null
+        if (job.isAppend && job.placementStrategy == ImportJob.STRATEGY_VACANT) {
+            val fresh = chapterDao.getActive(job.comicId)
+            val freshSnapshot = fresh.map { PlacementSnapshotEntry(it.id, it.title, it.sortOrder) }
+            val expected = job.placementSnapshot ?: throw ImportException("一键定位任务缺少目标目录快照，请丢弃该任务后重新选择压缩包")
+            if (freshSnapshot != expected) {
+                throw ImportException("目标作品的章节目录在预览后发生了变化，请丢弃该任务后重新导入")
+            }
+            val computed = VacantChapterPlacement.plan(
+                existing = fresh.map { VacantChapterPlacement.Existing(it.id, it.title) },
+                incoming = plans.mapIndexed { planIndex, p ->
+                    VacantChapterPlacement.Incoming(planIndex, p.jobChapter.sourceNumber, p.jobChapter.title.trim())
+                },
+            )
+            if (computed.conflicts.isNotEmpty()) throw ImportException(computed.conflicts.joinToString("；") { it.message })
+            if (computed.errors.isNotEmpty()) throw ImportException(computed.errors.joinToString("；"))
+            vacantPlan = computed
+        }
+
         // 4.5) 3.0：批量导入/追加同样检查章节编号唯一（目标书内 + 本批次重号），避免绕过编号规则
-        if (placementPlan == null) run {
+        if (vacantPlan == null && placementPlan == null) run {
             val existingSlots = if (job.isAppend) {
                 chapterDao.getActive(job.comicId).map { ChapterNumbering.ChapterSlot(it.id, it.title, it.sortOrder) }
             } else emptyList()
@@ -1501,7 +1541,40 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             val now = System.currentTimeMillis()
             kotlinx.coroutines.runBlocking {
                 db.withTransaction {
-                    if (placementPlan != null) {
+                    if (vacantPlan != null) {
+                        // 3.4：严格空位插入 —— 只调整 sortOrder 并插入新章节；绝不改已有章节标题 / 编号 / ID / 封面 / 进度
+                        for (entry in vacantPlan.finalOrder) {
+                            val existingId = entry.existingId
+                            if (existingId != null) {
+                                chapterDao.updateSortOrder(existingId, entry.finalIndex)
+                                continue
+                            }
+                            val p = plans[entry.newKey!!]
+                            val chapterId = chapterDao.insert(
+                                ChapterEntity(
+                                    comicId = targetComicId,
+                                    title = entry.title.trim().ifEmpty { "未命名章节" },
+                                    sortOrder = entry.finalIndex,
+                                    createdAt = now,
+                                    updatedAt = now,
+                                )
+                            )
+                            p.pages.forEachIndexed { order, (pi, pg) ->
+                                pageDao.insert(
+                                    PageEntity(
+                                        chapterId = chapterId,
+                                        fileName = p.fileNames[order],
+                                        originalName = pg.name,
+                                        width = if (pg.width > 0) pg.width else 1,
+                                        height = if (pg.height > 0) pg.height else 1,
+                                        sortOrder = order,
+                                    )
+                                )
+                                newPages++
+                            }
+                            newChapters++
+                        }
+                    } else if (placementPlan != null) {
                         // 3.3：按规划好的最终目录写库（已有章节改号/移动，新章节插到对应位置）
                         for (r in placementPlan.existingRenumbers) {
                             chapterDao.updateTitle(r.id, r.newTitle, now)
@@ -1593,8 +1666,16 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
         runCatching { writeJob(job.copy(committed = true)) }
         runCatching { dir.deleteRecursively() }
         if (existingComic != null) {
+            val vp = vacantPlan
             val plan = placementPlan
-            if (plan != null && plan.hasTarget) {
+            if (vp != null) {
+                val unlocated = vp.placements.count { it.number == null }
+                val located = vp.placements.count { it.number != null }
+                val parts = ArrayList<String>()
+                if (located > 0) parts.add("按话号空位插入 $located 话")
+                if (unlocated > 0) parts.add("未定位按末尾追加 $unlocated 话")
+                notes.add(0, "已按 ZIP 一键定位写入《${existingComic.title}》（${parts.joinToString("，")}；已有章节序号与标题保持不变）")
+            } else if (plan != null && plan.hasTarget) {
                 val shift = plan.existingRenumbers.size
                 notes.add(
                     0,

@@ -8,6 +8,7 @@ import com.mancang.shelf.data.AppDatabase
 import com.mancang.shelf.data.AppLockManager
 import com.mancang.shelf.data.BackupManager
 import com.mancang.shelf.data.ComicImporter
+import com.mancang.shelf.data.ChapterAutoThumbService
 import com.mancang.shelf.data.ImageStore
 import com.mancang.shelf.data.LibraryRepository
 import com.mancang.shelf.data.UpdateManager
@@ -21,6 +22,8 @@ class AppContainer(context: Context) {
     val prefs: UserPreferences = UserPreferences(context)
     val appLock: AppLockManager = AppLockManager(context)
     val repo: LibraryRepository = LibraryRepository(db, imageStore, prefs)
+    /** 3.4：人物优先章节缩略图（离线检测 + 派生缓存 files/thumbs/chapter_auto） */
+    val chapterAutoThumb: ChapterAutoThumbService by lazy { ChapterAutoThumbService(appContext, imageStore) }
     val backup: BackupManager = BackupManager(repo)
     val importer: ComicImporter = ComicImporter(context, repo)
     val updateManager: UpdateManager = UpdateManager(context, prefs)

@@ -720,7 +720,7 @@ class BackupManager(private val repo: LibraryRepository) {
                                 title = ch.title,
                                 createdAt = ch.createdAt.takeIf { it > 0 } ?: System.currentTimeMillis(),
                                 readState = ch.readState,
-                                coverMode = ch.coverMode.takeIf { it in 0..2 } ?: ChapterCoverMode.AUTO_SECOND_LAST,
+                                coverMode = ch.coverMode.takeIf { it in 0..3 } ?: ChapterCoverMode.AUTO_PERSON,
                                 newCover = newChapterCover,
                                 pages = newPages,
                             )

@@ -254,17 +254,30 @@ fun chapterThumbFile(thumbPageFile: String?, imageStore: ImageStore): File? = pa
  *  - 自动倒数第二张（AUTO_SECOND_LAST，默认）：该话倒数第二张有效图片（只有 1 张时即这唯一一张）。
  * 排序、替换、删除或恢复备份后，图片张数与顺序变化会在下次查询时自动按规则重新计算。
  */
-fun chapterCoverFor(c: ChapterWithInfo, imageStore: ImageStore): ChapterCover {
-    if (c.chapter.chapterCoverMode == ChapterCoverMode.CUSTOM) {
+fun chapterCoverFor(c: ChapterWithInfo, imageStore: ImageStore, autoPersonThumb: File? = null): ChapterCover {
+    val mode = c.chapter.chapterCoverMode
+    if (mode == ChapterCoverMode.CUSTOM) {
         val name = c.chapter.chapterCoverFileName
         if (!name.isNullOrEmpty()) {
             val f = imageStore.coverFile(name)
             if (f.exists() && f.length() > 0) return ChapterCover(f, fallback = false, custom = true)
         }
+        // 自选文件缺失 / 坏图：回退 3.4 新默认（人物优先），没有人物缓存时再回退旧规则；
+        // UI 仍以 fallback=true 保留作者修复提示
+        if (autoPersonThumb != null && autoPersonThumb.exists() && autoPersonThumb.length() > 0) {
+            return ChapterCover(autoPersonThumb, fallback = true)
+        }
         return ChapterCover(pageThumbOrOriginal(c.thumbPageFile, imageStore), fallback = true)
     }
-    if (c.chapter.chapterCoverMode == ChapterCoverMode.AUTO_FIRST) {
+    if (mode == ChapterCoverMode.AUTO_FIRST) {
         return ChapterCover(pageThumbOrOriginal(c.firstPageFile, imageStore))
+    }
+    if (mode == ChapterCoverMode.AUTO_LEGACY_SECOND_LAST) {
+        return ChapterCover(pageThumbOrOriginal(c.thumbPageFile, imageStore))
+    }
+    // 3.4 默认（AUTO_PERSON=0）：人物裁剪缓存命中时用 3:4 480×640 派生图，否则先显示旧规则「倒数第二张无裁剪」占位
+    if (autoPersonThumb != null && autoPersonThumb.exists() && autoPersonThumb.length() > 0) {
+        return ChapterCover(autoPersonThumb)
     }
     return ChapterCover(pageThumbOrOriginal(c.thumbPageFile, imageStore))
 }

@@ -74,6 +74,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.mancang.shelf.data.BackupManager
+import com.mancang.shelf.data.ChapterAutoThumbService
+import com.mancang.shelf.data.ChapterCoverMode
+import java.io.File
 import com.mancang.shelf.data.ChapterWithInfo
 import com.mancang.shelf.data.ComicCard
 import com.mancang.shelf.data.ImageStore
@@ -111,13 +114,17 @@ fun DetailScreen(
     uiState: DetailUiState,
     onBack: () -> Unit,
     onOpenReader: (comicId: Long, chapterId: Long) -> Unit,
+    onOpenFullReader: (comicId: Long) -> Unit = {},
     onOpenChapter: (chapterId: Long) -> Unit,
     onOpenChapterCover: (chapterId: Long) -> Unit,
     onAppendFolder: (comicId: Long) -> Unit,
     onAppendZip: (comicId: Long) -> Unit,
+    onOneClickZip: (comicId: Long) -> Unit = {},
     onEditComic: (comicId: Long) -> Unit,
     onInsertImages: (comicId: Long, anchor: com.mancang.shelf.util.ChapterNumbering.InsertPoint?, locked: Boolean) -> Unit = { _, _, _ -> },
     onInsertZip: (comicId: Long, anchor: com.mancang.shelf.util.ChapterNumbering.InsertPoint?, locked: Boolean) -> Unit = { _, _, _ -> },
+    /** 3.4：人物优先章节缩略图服务（离线人物检测 + 派生缓存） */
+    autoThumbs: ChapterAutoThumbService? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -170,7 +177,7 @@ fun DetailScreen(
     }
     val listForDisplay = localOrder ?: displayed
     val canReorder = isAuthor && orderAsc && searchQuery.isBlank()
-    val headerCount = if (searchVisible) 6 else 5
+    val headerCount = if (searchVisible) 7 else 6
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = uiState.firstIndex,
         initialFirstVisibleItemScrollOffset = uiState.firstOffset,
@@ -441,6 +448,35 @@ fun DetailScreen(
                         }
                     }
 
+                    // ---------- 3.4 全集连续阅读与自动播放（独立入口，位于最新章节下方、章节目录上方） ----------
+                    item(key = "full") {
+                        Surface(
+                            color = if (canRead) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .clickable(enabled = canRead) { onOpenFullReader(comicId) },
+                        ) {
+                            Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "▶ 全集 · 连续阅读与自动播放",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (canRead) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        if (canRead) "全部 ${chapters.count { it.pageCount > 0 }} 话首尾相接，可调速度自动向下滚动" else "暂无可阅读的章节",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (canRead) Text("＞", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
                     // ---------- 目录头部 ----------
                     item(key = "dir-header") {
                         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp)) {
@@ -515,6 +551,8 @@ fun DetailScreen(
                                 ChapterRow(
                                     c = c,
                                     imageStore = imageStore,
+                                    repo = repo,
+                                    autoThumbs = autoThumbs,
                                     isAuthor = isAuthor,
                                     canReorder = canReorder,
                                     onOpen = { requestOpenChapter(c) },
@@ -614,6 +652,7 @@ fun DetailScreen(
             actions = listOf(
                 SheetAction("编辑漫画（封面 / 简介）") { onEditComic(comicId) },
                 SheetAction("批量追加章节（从文件夹 / ZIP / CBZ）") { appendMenuOpen = true },
+                SheetAction("一键导入 ZIP（按话号定位）") { topMenuOpen = false; onOneClickZip(comicId) },
                 SheetAction("导出这本书（备份 ZIP）") {
                     val safe = card.comic.title.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").ifBlank { "漫画" }
                     exportLauncher.launch("$safe-${Format.dateCompact(System.currentTimeMillis())}.zip")
@@ -717,14 +756,37 @@ fun DetailScreen(
 private fun ChapterRow(
     c: ChapterWithInfo,
     imageStore: ImageStore,
+    repo: LibraryRepository,
+    autoThumbs: ChapterAutoThumbService?,
     isAuthor: Boolean,
     canReorder: Boolean,
     onOpen: () -> Unit,
     onMenu: () -> Unit,
     dragHandleModifier: Modifier,
 ) {
-    // 2.1：章节封面按规则取图（自选 / 自动首张 / 自动倒数第二张）；自选封面缺失时回退默认并提示作者
-    val cover = chapterCoverFor(c, imageStore)
+    // 3.4：默认模式=自动·人物优先（从倒数第二张起逐张离线找人物，命中即裁 3:4 480×640）；
+    // 自选封面文件缺失时回退新默认；还没生成好 / 无人物时先显示旧规则「倒数第二张无裁剪」占位，再异步替换。
+    val mode = c.chapter.chapterCoverMode
+    val customMissing = mode == ChapterCoverMode.CUSTOM &&
+        (c.chapter.chapterCoverFileName.isNullOrBlank() || !imageStore.coverFile(c.chapter.chapterCoverFileName!!).let { it.exists() && it.length() > 0 })
+    val wantAutoPerson = autoThumbs != null && (mode == ChapterCoverMode.AUTO_PERSON || customMissing)
+    var autoThumb by remember(c.chapter.id) { mutableStateOf<File?>(null) }
+    LaunchedEffect(wantAutoPerson, c.chapter.id, c.pageCount, c.thumbPageFile, c.firstPageFile) {
+        if (!wantAutoPerson || autoThumbs == null) {
+            autoThumb = null
+            return@LaunchedEffect
+        }
+        // 仅在章节缩略图即将显示（本行进入组合）时排队；行离开屏幕自动取消协程
+        val pages = withContext(Dispatchers.IO) {
+            runCatching { repo.listPages(c.chapter.id) }.getOrNull().orEmpty().filter { imageStore.pageFile(it.fileName).exists() }
+        }
+        if (pages.isEmpty()) {
+            autoThumb = null
+            return@LaunchedEffect
+        }
+        autoThumb = autoThumbs.loadOrGenerate(c.chapter.id, pages)
+    }
+    val cover = chapterCoverFor(c, imageStore, if (wantAutoPerson) autoThumb else null)
     val thumb = cover.file
     Row(
         Modifier

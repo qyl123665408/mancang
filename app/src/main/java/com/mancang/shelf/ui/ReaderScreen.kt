@@ -118,7 +118,7 @@ import java.io.File
 import kotlin.math.roundToInt
 
 /** 图片加载状态（只关心最后一页是否成功解码，决定能否自动标记「已读」）。 */
-private enum class PageLoadState { LOADING, OK, FAILED }
+internal enum class PageLoadState { LOADING, OK, FAILED }
 
 /**
  * 阅读页（2.1）· 沉浸式条漫阅读：
@@ -576,7 +576,7 @@ private fun displayPercentText(percent: Float, pageIndex: Int, pageCount: Int): 
 
 /** 阅读页的一项：普通页按「屏宽 × 显示高度」解码；超长图的分区用 BitmapRegionDecoder 只解码该段。解码失败原位提示并可重试。 */
 @Composable
-private fun ReaderItemView(
+internal fun ReaderItemView(
     page: PageEntity,
     item: ReaderItem,
     screenWidthPx: Int,
@@ -584,6 +584,8 @@ private fun ReaderItemView(
     imageStore: ImageStore,
     isLastPage: Boolean,
     onLastPageState: (PageLoadState) -> Unit,
+    /** 3.4：全集阅读需要知道每个可见项的加载状态（失败页暂停自动播放）；单话阅读保持 false */
+    reportStateAlways: Boolean = false,
 ) {
     val file = imageStore.pageFile(page.fileName)
     val pageRatio = pageHeightRatio(page)
@@ -596,7 +598,7 @@ private fun ReaderItemView(
                 // 与下一块 top = (tileIndex + 1) / tileCount 同源，避免浮点边界差异造成接缝或重叠
                 bottomFraction = ((item.tileIndex + 1).toFloat() / item.tileCount).coerceAtMost(1f),
                 displayWidthPx = screenWidthPx,
-                reportState = isLastPage && item.tileIndex == item.tileCount - 1,
+                reportState = reportStateAlways || (isLastPage && item.tileIndex == item.tileCount - 1),
                 onState = onLastPageState,
             )
         } else {
@@ -604,7 +606,7 @@ private fun ReaderItemView(
                 file = file,
                 screenWidthPx = screenWidthPx,
                 displayHeightPx = (screenWidthPx * pageRatio).roundToInt().coerceIn(1, 16384),
-                reportState = isLastPage,
+                reportState = reportStateAlways || isLastPage,
                 onState = onLastPageState,
             )
         }
@@ -613,7 +615,7 @@ private fun ReaderItemView(
 
 /** 普通页：Coil 按显示尺寸解码；失败时保持原高度，居中显示提示与重试按钮。 */
 @Composable
-private fun NormalPageImage(
+internal fun NormalPageImage(
     file: File,
     screenWidthPx: Int,
     displayHeightPx: Int,
@@ -657,7 +659,7 @@ private fun NormalPageImage(
     }
 }
 
-private sealed interface TileDecode {
+internal sealed interface TileDecode {
     data object Loading : TileDecode
     data class Ok(val bitmap: Bitmap) : TileDecode
     data object Failed : TileDecode
@@ -665,7 +667,7 @@ private sealed interface TileDecode {
 
 /** 超长图分区解码：只解当前分区，离开屏幕后位图引用释放、交给 GC 回收；失败可重试。 */
 @Composable
-private fun LongTileImage(
+internal fun LongTileImage(
     file: File,
     topFraction: Float,
     bottomFraction: Float,
@@ -711,7 +713,7 @@ private fun LongTileImage(
 
 /** 图片解码失败占位：占满原有高度（由外层 aspectRatio 决定），居中显示提示与重试。 */
 @Composable
-private fun ReaderImageError(compact: Boolean, onRetry: () -> Unit) {
+internal fun ReaderImageError(compact: Boolean, onRetry: () -> Unit) {
     Box(
         Modifier.fillMaxSize().background(Color(0xFF2A2A2A)),
         contentAlignment = Alignment.Center,
@@ -737,7 +739,7 @@ private fun ReaderImageError(compact: Boolean, onRetry: () -> Unit) {
 }
 
 @Suppress("DEPRECATION")
-private fun decodeRegion(file: File, topFraction: Float, bottomFraction: Float, displayWidthPx: Int): Bitmap? {
+internal fun decodeRegion(file: File, topFraction: Float, bottomFraction: Float, displayWidthPx: Int): Bitmap? {
     if (!file.exists()) return null
     return try {
         val decoder = BitmapRegionDecoder.newInstance(file.absolutePath, false)

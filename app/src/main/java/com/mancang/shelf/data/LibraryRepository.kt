@@ -6,6 +6,7 @@ import com.mancang.shelf.util.ChapterNaming
 import com.mancang.shelf.util.ChapterNumbering
 import com.mancang.shelf.util.Format
 import com.mancang.shelf.util.PageRef
+import com.mancang.shelf.util.PersonThumbRules
 import com.mancang.shelf.util.ProgressResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
 /** 图片管理页要提交的一张图片（id = 0 表示本次新导入）。 */
@@ -55,8 +57,10 @@ sealed interface CoverEdit {
 
 /** 2.1 章节封面设置页的保存意图。 */
 sealed interface ChapterCoverEdit {
-    /** 自动使用倒数第二张有效图片（默认规则） */
-    data object AutoSecondLast : ChapterCoverEdit
+    /** 3.4 默认规则：自动 · 人物优先（倒数第二张起逐张检测，命中即裁剪 3:4；无人物回退倒数第二张无裁剪） */
+    data object AutoPerson : ChapterCoverEdit
+    /** 3.4 显式旧规则：自动使用倒数第二张有效图片（不检测人物、不裁剪） */
+    data object AutoLegacySecondLast : ChapterCoverEdit
     /** 自动使用第一张有效图片 */
     data object AutoFirst : ChapterCoverEdit
     /** 从本话某张图片裁剪（fileName 为 library 原图文件名） */
@@ -281,6 +285,12 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
     // ---------- 章节（作者） ----------
     suspend fun getChapter(id: Long): ChapterEntity? = chapterDao.getActiveById(id)
     suspend fun listChapters(comicId: Long): List<ChapterEntity> = chapterDao.getActive(comicId)
+
+    /** 3.4 全集阅读：一次性取该作品全部有效章节（sortOrder, id）及各自的有效页（sortOrder, id），空章节由调用方过滤。 */
+    suspend fun listChaptersWithPages(comicId: Long): List<Pair<ChapterEntity, List<PageEntity>>> {
+        val chapters = chapterDao.getActive(comicId)
+        return chapters.map { ch -> ch to pageDao.getActive(ch.id) }
+    }
 
     /**
      * 添加一话（原「＋ 添加话 → 空白话」）：排在末尾，序号沿用原书格式与 2.4 节默认规则
@@ -560,7 +570,8 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
         val mode: Int
         var newFile: String? = null
         when (edit) {
-            is ChapterCoverEdit.AutoSecondLast -> mode = ChapterCoverMode.AUTO_SECOND_LAST
+            is ChapterCoverEdit.AutoPerson -> mode = ChapterCoverMode.AUTO_PERSON
+            is ChapterCoverEdit.AutoLegacySecondLast -> mode = ChapterCoverMode.AUTO_LEGACY_SECOND_LAST
             is ChapterCoverEdit.AutoFirst -> mode = ChapterCoverMode.AUTO_FIRST
             is ChapterCoverEdit.FromPage -> {
                 mode = ChapterCoverMode.CUSTOM
@@ -1029,7 +1040,19 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
                 val referencedCovers = (
                     comicDao.getAllCoverNames() + comicDao.getAllDetailCoverNames() + chapterDao.getAllChapterCoverNames()
                     ).toSet()
-                imageStore.cleanupOrphans(referencedPages, referencedCovers)
+                val base = imageStore.cleanupOrphans(referencedPages, referencedCovers)
+                // 3.4：人物缩略图缓存只保留「当前有效章节 + 当前有效页签名」的条目，其他孤立 / 失效缓存删除（不影响原图与普通缩略图）
+                val expectedAuto = HashSet<String>()
+                for (comic in comicDao.getActive()) {
+                    for (ch in chapterDao.getActive(comic.id)) {
+                        if (ch.chapterCoverMode == ChapterCoverMode.AUTO_PERSON) {
+                            val pages = pageDao.getActive(ch.id)
+                            if (pages.isNotEmpty()) expectedAuto.add(PersonThumbRules.cacheBase(ch.id, pages.map { it.fileName }))
+                        }
+                    }
+                }
+                val (autoCount, autoFreed) = PersonThumbRules.cleanupCache(File(imageStore.thumbDir, "chapter_auto"), expectedAuto)
+                base.copy(freedBytes = base.freedBytes + autoFreed, deletedFiles = base.deletedFiles + autoCount)
             }
         }
     }

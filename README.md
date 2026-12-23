@@ -1,8 +1,8 @@
 # 漫藏（Mancang）
 
-一款**本地优先**的 Android 离线漫画书架与阅读器：把本机图片整理成「漫画 → 章节 → 图片」，在书架里分类阅读，支持文件夹 / ZIP / CBZ 批量导入与追加、**系统分享 / 打开方式 / 专用接口 V1 从其他应用导入一话**、**专用接口 V2 供其他应用批量追加章节（1～200 个 ZIP/CBZ，可为每个 ZIP 指定插入到目标作品的第几话，已有章节自动顺延，未指定仍追加末尾）**、应用内末尾或中间插入新话（章节序号可选、纯数字、按位置限定范围、同书唯一、手动改号）、章节自定义封面、阅读位置精确恢复与百分比进度、阅读状态、**话内相邻图片 0 px 无缝的条漫阅读**、**应用锁（4～8 位数字密码，清后台重进需解锁）**、备份恢复、读者/作者双模式。所有漫画、图片、进度都保存在应用私有目录，不联网也能完整使用；唯一的联网行为是「检查更新」——优先读取 GitHub Pages 上的静态版本清单，主渠道不可用或内容异常时才回退到 GitHub Releases 公开接口，下载由系统浏览器打开官方发布页后手动确认安装。
+一款**本地优先**的 Android 离线漫画书架与阅读器：把本机图片整理成「漫画 → 章节 → 图片」，在书架里分类阅读，支持文件夹 / ZIP / CBZ 批量导入与追加、**系统分享 / 打开方式 / 专用接口 V1 从其他应用导入一话**、**专用接口 V2 供其他应用批量追加章节（1～200 个 ZIP/CBZ，可为每个 ZIP 指定插入到目标作品的第几话，已有章节自动顺延，未指定仍追加末尾）**、**v3.4 ZIP 一键定位追加（按压缩包文件名里的话号找空位插入，位置冲突不覆盖不顺延）**、应用内末尾或中间插入新话（章节序号可选、纯数字、按位置限定范围、同书唯一、手动改号）、**章节缩略图默认「自动·人物优先」（从倒数第二张起逐张离线检测人物，命中裁 3:4 480×640，找不到人物回退旧规则；模型内置随 APK 打包，无网也能用）**、章节自定义封面、阅读位置精确恢复与百分比进度、阅读状态、**话内相邻图片 0 px 无缝的条漫阅读**、**全集连续阅读与自动播放（跨章节 0 px 首尾相接，50 / 100 / 160 dp/s 三档自动向下滚动）**、**应用锁（4～8 位数字密码，清后台重进需解锁）**、备份恢复、读者/作者双模式。所有漫画、图片、进度都保存在应用私有目录，不联网也能完整使用；唯一的联网行为是「检查更新」——优先读取 GitHub Pages 上的静态版本清单，主渠道不可用或内容异常时才回退到 GitHub Releases 公开接口，下载由系统浏览器打开官方发布页后手动确认安装。
 
-> 当前版本 **v3.3.0**（versionCode 9）· 包名 `com.mancang.shelf` · 与 v1.0.0 / v2.0.x / v2.1.x / v3.0.0 / v3.1.0 / v3.2.0 使用同一签名证书，可直接覆盖升级；数据库版本不变（仍为 Room 3），备份格式不变（schema 3），原有书库、书架、封面、阅读状态与进度全部保留；应用锁密码只保存加盐哈希、不随备份导出。
+> 当前版本 **v3.4.0**（versionCode 10）· 包名 `com.mancang.shelf` · 与 v1.0.0 / v2.0.x / v2.1.x / v3.0.0 / v3.1.0 / v3.2.0 / v3.3.0 使用同一签名证书，可直接覆盖升级；数据库版本不变（仍为 Room 3），备份格式不变（schema 3），原有书库、书架、封面、阅读状态与进度全部保留；应用锁密码只保存加盐哈希、不随备份导出。v3.4.0 因内置 4.6 MB 离线人物检测模型，APK 体积约 30 MB（仅打包 arm64-v8a 与 armeabi-v7a 原生库）。
 
 ---
 
@@ -10,7 +10,8 @@
 
 | 版本 | 文件 | 大小 | SHA-256 |
 |---|---|---|---|
-| **v3.3.0（最新）** | [`release/mancang-v3.3.0.apk`](release/mancang-v3.3.0.apk) | 2,426,014 字节 | `05ab19e2ca9471d860b6786e1564a18f8e584631ba1b4ca5a71eaa4fbca168db` |
+| **v3.4.0（最新）** | [`release/mancang-v3.4.0.apk`](release/mancang-v3.4.0.apk) | 30,141,818 字节 | `3736bce6ed941dd4aeb78ae09977efec641447c2d3ac234c80196fab40340880` |
+| v3.3.0 | [`release/mancang-v3.3.0.apk`](release/mancang-v3.3.0.apk) | 2,426,014 字节 | `05ab19e2ca9471d860b6786e1564a18f8e584631ba1b4ca5a71eaa4fbca168db` |
 | v3.2.0 | [`release/mancang-v3.2.0.apk`](release/mancang-v3.2.0.apk) | 2,403,266 字节 | `cc08a3cf161c49e95c77672a8c28bfae47d67ca3ebcbb852766ff3e73a6c138d` |
 | v3.1.0 | [`release/mancang-v3.1.0.apk`](release/mancang-v3.1.0.apk) | 2,386,386 字节 | `ddfc72e1aedcd825119b82c2b4ac3fbffcbe8ade06fdbd381def74a6eb5223d4` |
 | v3.0.0 | [`release/mancang-v3.0.0.apk`](release/mancang-v3.0.0.apk) | 2,357,002 字节 | `98cc4d5fa233a9c810c96043977286c17d8835bce4ac110cb7b9259ac30db88e` |
@@ -22,7 +23,41 @@
 - 校验文件：[`release/SHA256SUMS.txt`](release/SHA256SUMS.txt)（`sha256sum -c SHA256SUMS.txt`）。
 - 每个正式版本也会发布在 GitHub Releases 页面（附 APK 与 `SHA256SUMS.txt`）。
 - 系统要求：Android 8.0（API 26）及以上；已在 Android 16（API 36）平板联想 TB321FU 上实测。
-- 签名证书 SHA-256 指纹：`603992deaa338b9583c5cfcf4481d075206601c264af8203bcd87aadcd6ff90b`（v1、v2、v2.1、v3.0、v3.1、v3.2、v3.3 相同）。
+- 签名证书 SHA-256 指纹：`603992deaa338b9583c5cfcf4481d075206601c264af8203bcd87aadcd6ff90b`（v1、v2、v2.1、v3.0、v3.1、v3.2、v3.3、v3.4 相同）。
+
+---
+
+## v3.4.0 更新内容（ZIP 一键定位追加、人物优先章节缩略图、全集连续阅读与自动播放）
+
+**ZIP 一键定位追加（按文件名话号找空位插入，不覆盖已有章节）**
+- 两个入口：首页右下角「＋ 新建 / 导入」第 4 项「一键导入 ZIP（追加到已有漫画，按文件名话号定位空位）」；详情页右上角 ⋮ →「一键导入 ZIP（按话号定位）」。一次可选择多个 ZIP / CBZ（单话包），在「选择目标作品」里选唯一目标书后进入预览。
+- 规则（`util/ChapterArchiveName.kt` + `util/VacantChapterPlacement.kt` + `data/ComicImporter.kt` 严格空位分支）：从压缩包文件名识别话号（如「第05话 新篇」「008」「第3话」；多话合集/卷集无法定位），在目标作品里找该话号的空位插入；**已有章节序号与标题保持不变，不覆盖、不顺延**；同一批多个包定位到同一话号判为位置冲突，整批该项阻止；该话号已被占用则标「第N话位置已存在」；包内容与现有某话完全相同则自动跳过；无编号目标书（序章 / 番外等无可识别序号）按未定位处理，追加到末尾并保留原名；无明确话号的包按未定位追加末尾；其他收尾冲突说明与提示保留在预览页。
+- 预览页每行展示识别话号与依据（明确话号 / 纯数字推断 / 无法识别）、最终话名、目标作品编号样式（沿用已有补零 / 中文样式，新话名自动适配）、定位说明与最终目录第 N 位，底部有「重新选择压缩包」「改用批量追加」「导入 N 话」；需要处理的行提供「移除 / 重新选择压缩包 / 改用批量追加」。提交复用原有导入暂存、进度与结果页，完成页新增「按话号空位插入 N 话，未定位按末尾追加 M 话；已有章节序号与标题保持不变」备注。
+- 旧的批量追加章节流程（应用内 + 外部 V2）与顺延规则完全保留不变。
+
+**章节缩略图：自动·人物优先（默认）**
+- 默认封面模式 0 改为「自动 · 人物优先」：从该话倒数第二张有效图开始，逐张向前离线检测人物（最后一张始终不参与；整话只有一张时检查该张）；命中第一个可用人物框后按 3:4 裁出人物主区域，输出 480×640 JPEG 缩略图；都没找到合适人物或裁剪失败时回退旧规则「倒数第二张无裁剪」；新增显式旧规则模式 3「自动 · 倒数第二张（旧规则，不检测人物）」，适合想保持旧版封面的用户；封面设置页还可选「自动使用第一张有效图片」、从本话选图裁剪、从手机选独立图片裁剪；自选封面缺失时回退自动人物优先并提示。
+- 纯规则在 `util/PersonThumbRules.kt`（置信度 ≥ 0.35、框面积 ≥ 整页 1.2%、宽高 ≥ 整页 6%、相邻 / 重叠框合并、主人物按置信度 + 面积 + 居中加权、3:4 裁剪窗至少覆盖全框且长人物向上偏保留头脸）；用于检测的 `data/PersonDetector.kt` 使用 **MediaPipe Tasks Vision 0.10.14 Object Detector + EfficientDet-Lite0 int8**（COCO person），模型 `efficientdet_lite0_int8.tflite`（4,602,795 字节）随 APK 内置在 `assets/models/`，纯本地 CPU 推理、不联网、不请求任何额外权限、不依赖 Google Play 服务；检测前把图片缩小到最长边约 640 px，命中后只按裁剪区域解码原图，不修改原图。
+- 派生缓存存放在私有目录 `files/thumbs/chapter_auto/`（文件名 = 章节 ID + 页文件名序列与算法版本签名 + `.jpg`；无人物 / 全部失败写 `.none` 负缓存标记，页序或算法变化自动失效；检测器暂不可用时不写标记，下次进程重试）。缓存不入备份，删除后可在查看目录时自动重建；缓存大小计入「数据管理 → 存储管理 → 缩略图」，「清理孤立文件」会一并清掉失效 / 孤立的人物缓存。并发上限 1、同键单飞、协程取消立即停止后续候选。
+- 真机回归修复的两个问题（详见下文）：① R8 混淆后 MediaPipe 初始化抛 `IllegalStateException: no caller found on the stack`，通过保留 Flogger 原始类名并禁用其优化 / 保留 protobuf 生成类字段解决；② MediaPipe 返回像素坐标而 `PersonBox` 约定 0..1 归一化坐标，导致真机「找不到人物」一直回退旧规则，现改为归一化并通过单测覆盖；算法版本同步升为 `person_v2` 使旧错误负缓存失效。
+
+**全集连续阅读与自动播放**
+- 详情页最新章节下方新增独立入口「▶ 全集 · 连续阅读与自动播放」（全部 N 话首尾相接，可调速度自动向下滚动），进入独立页面 `ui/FullReaderScreen.kt`，不影响单话阅读页。
+- 布局（`util/FullReaderLayout.kt`）：按 sortOrder（相同再 id）把全部有效非空章节的有效页首尾直接相接，**相邻页之间 0 px**，没有话末卡片 / 下一章按钮 / 分隔线 / 额外空白；每项复用单话阅读的 `ReaderItemView`（含超长图分区、背景色与 0 px 无缝逻辑）。
+- 播放与速度（`util/ReaderAutoScroll.kt`）：底部紧凑播放条始终显示播放 / 暂停、当前章节与「第 x/y 张 · 全 N 张」、速度按钮；三档速度「慢 · 50 dp/s」「标准 · 100 dp/s」「快 · 160 dp/s」，选择存偏好下次沿用；自动播放只做固定速度向下滚动（逐帧按真实经过时间并截断单帧上限、保留不足 1 px 余量，不循环）；拖动滚动立即暂停并保存位置；切后台 / 锁屏 / 页面宽度变化立即暂停并保存；到末尾自动停止并显示「已到全集末尾」且禁用播放按钮。
+- 进度与已读回写：单纯打开不写进度；播放 / 手动滚动后把当前位置按所属章节写回原 `progress` 与 `chapter_read_state`；连续读到某话话末且该话末页加载成功才记「已读」，跨章跳读 / 跳过的中间章不补记；重开「继续上次」可跳回上次章节与页内偏移；自动播放遇到可见失败页立即暂停不要滚过错误页，等待重试。
+- 已知限制与未真机覆盖：失败页暂停、空章节 / 短章节跳过、超长图跨分区自动滚动、跳读不补记等边界由 JVM 单测（`FullReaderLayoutTest`、`ReaderAutoScrollTest`）覆盖；本轮未在真机单独构造失败页 / 空章节场景。
+
+**构建与真机验证（如实区分）**
+- JVM 单元测试 **22 个测试类 / 190 个用例全部通过**（新增 `ChapterArchiveNameTest` 8、`VacantChapterPlacementTest` 10、`PersonThumbRulesTest` 9、`FullReaderLayoutTest` 6 / 含 `ReaderAutoScrollTest` 3：4 个新测试类共 33 个用例，另修复原有测试期望；`PersonThumbRulesTest` 新增像素坐标归一化回归用例）。
+- 最终 Release APK：`release/mancang-v3.4.0.apk`，30,141,818 字节，SHA-256 `3736bce6ed941dd4aeb78ae09977efec641447c2d3ac234c80196fab40340880`；`release/SHA256SUMS.txt` 10 行；`versionCode=10 / versionName=3.4.0`；与旧版同签名（`603992de…6ff90b`）；仅打包 arm64-v8a / armeabi-v7a。
+- 平板真机（联想 TB321FU / Android 16 / 1600×2560）已验证：
+  - **覆盖安装**：`adb install -r` 成功，`versionCode=10 / versionName=3.4.0`，原有 4 本书（Star Under Sky / StarSea / StarSea_ZIP / 家政姐姐）与数据保留。
+  - **ZIP 一键定位**：首页 FAB 第 4 项与详情 ⋮「一键导入 ZIP（按话号定位）」均可进入；创建测试书 `一键定位测试`（第01、02、10 话）与 `无编号测试`（序章、番外）；首轮 7 包（第05话 新篇、008、第07话 甲、第3-5话 敬请期待、第3卷 设定集、多话合集、番外 日常）预览「已选 7 个压缩包 · 本次将导入 6 话」，008 标「由纯数字文件名推断，请确认」→ 最终话名「第08话」；第3-5话 / 第3卷 / 番外 / 多话合集按未定位追加，多话合集行「这个压缩包包含多话，无法一键定位」带移除 / 重选 / 改用批量追加；点移除后头部「已移除 1 项」；提交完成「新增 6 话 · 7 张图片」与备注，最终目录顺序正确且既有第01/02/10话标题与补零样式未被改写。位置冲突（`第05话 抢位.zip`）整项阻止并提示重命名或改用批量追加；内容重复（`第05话 冲突.zip` 与现有第08话同内容）自动跳过且导入按钮禁用；行内「重新选择压缩包」选 `第06话 重选.zip` 预览刷新；「改用批量追加」进入旧批量追加预览并可取消返回；同批同号 `第06话 同名甲/乙.zip` 冲突，移除甲后导入乙成功；「全部漫画」入口选目标书 `无编号测试` 提示无编号按末尾追加并保留原名，导入「第05话 无编号新章」成功；追加 `第09话 三段.zip` 空位插入到第08话与第10话之间；追加 `第12话 日志.zip`、`第13话 离线.zip` 均按第12、13 位空位插入成功。
+  - **人物优先缩略图（含真机缺陷修复）**：修复前真机所有章节均回退旧规则；用临时日志定位到 R8 混淆导致 MediaPipe 初始化失败（`no caller found on the stack`）与 protobuf 字段 `typeUrl_` 被裁，补 `proguard-rules.pro` 后进一步发现检测框像素坐标未归一化导致 `usable=0`；修复并升 `person_v2` 后在平板上验证：`第01话 开端`（倒数第二张直接是人物的 3 页章）、`第02话 雨夜`（倒数第二张风景 → 向前一张命中人物的多候选章）、`第05话 新篇`、`第06话 同名乙`、`第09话 三段`（倒数第二张风景 → 向前命中）、`第12话 日志`、`第13话 离线` 目录缩略图均为 480×640 人物裁剪；`第10话 回归`、`第07话 甲`、`第3卷 设定集`、`第3-5话 敬请期待`、`番外 日常` 等无人物页按旧规则回退；封面设置页显示第01话「自动 · 人物优先（已从倒数第二张起找到人物并裁剪 3:4）」，切「自动 · 倒数第二张（旧规则）」保存后状态变为「（旧规则，不检测人物；第 2 张）」，再切回人物优先保存恢复；**开启飞行模式后导入新章 `第13话 离线` 仍成功生成人物缩略图**，证明离线推理可用。
+  - **全集连续阅读与自动播放**：入口位于详情页最新章下方、章节目录上方；进入显示「全集 ·《一键定位测试》/ 第01话 开端 / 第 1 / 3 张 · 全 22 张 / ▶ / 速度：标准 · 100 dp/s」，首次打开未产生进度（无「继续上次」）；点 ▶ 后底部变 ⏸ 且内容在 100 dp/s 下自动向下滚动并出现「继续上次」；打开速度菜单切「快 · 160 dp/s」后底栏更新并生效，重进沿用快档；播放中拖动滚动立即变回 ▶ 暂停；手动滚过第01话末页到第02话首页时章节标题从「第01话 开端」切到「第02话 雨夜」且两页之间无分隔条 / 空白控件（0 px 直接相邻）；退出再进默认回到第01话第1张且顶部有「继续上次」，点它跳回第02话第1张；播放中按 Home 再回来自动暂停为 ▶；快速滚到第12话第3张时显示「已到全集末尾」，点 ▶ 不启动播放；详情页各话状态与进度正确回写（第01~13话已读，继续阅读按钮出现）；将速度恢复为「标准 · 100 dp/s」。
+  - **回归与数据清理**：单话阅读第02话打开正常（第 1 / 3 张 · 0%），0 px 布局未回归；「我的」显示应用锁未开启；验收后把 `一键定位测试`、`无编号测试` 移入回收站并彻底删除（未动回收站原有 `ZipImportTest` 与 `家政姐姐` 历史章节项），首页恢复原有 4 本；删除平板 `/sdcard/Download/v34` 测试 ZIP 与临时文件，关闭飞行模式，恢复 `svc power stayon false` / `screen_off_timeout=600000`。
+- **本轮未真机覆盖**：人物设置页「自动使用第一张有效图片」保存、从本话 / 手机选图裁剪、自选封面缺失回退提示、清理孤立文件对人物缓存的清理计数；全集页面失败页暂停 / 空章节跳过 / 超长图跨分区滚动 / 旋转或分屏宽度变化暂停 / 跳读不补记；旧批量追加完整提交与 V1 / V2 外部接口在 v3.4.0 上的回归、备份恢复含 v3.4 封面规则与旧规则模式 3 的往返；以上除明确代码与单测覆盖外，仍需后续真机补测。
 
 ---
 
@@ -284,12 +319,13 @@
 |---|---|
 | 全部漫画 | 浏览所有漫画；搜索书名/简介（进入详情再返回保留搜索词与滚动位置）；作者可点右下角「＋ 新建 / 导入」（新建漫画 / 从文件夹导入 / 从 ZIP / CBZ 导入）、长按封面拖动调整原始顺序；有未完成导入任务时顶部显示「继续 / 丢弃」横幅 |
 | 我的书架 | 继续阅读卡片（显示本话百分比进度）；按最近阅读/书名/作者设定顺序排序；管理模式移出书架 |
-| 漫画详情 | 详情大图（点击全屏）、加入/移出书架、立即阅读/继续阅读、简介折叠、最新章节、章节目录（搜索/正倒序/状态/定位上次阅读/拖拽排序/重命名/删除/添加话/章节行 ⋮「设置章节封面…」「在此话前插入…」「在此话后插入…」；章节缩略图按封面规则显示，默认自动取倒数第二张图的裁剪片段）、「＋ 添加话」（新建空白话 / 从图片新建一话 / 从单话 ZIP / CBZ 新建一话，后两者可选末尾或中间插入）、顶栏 ⋮ 批量追加章节（从文件夹，或一次多选 ZIP / CBZ，每个单话包以包名为话名各成一话；预览页可逐话「设置第几话」指定插入位置，已有章节自动顺延，未指定追加末尾）/ 导出单本 ZIP / 删除漫画 |
+| 漫画详情 | 详情大图（点击全屏）、加入/移出书架、立即阅读/继续阅读、简介折叠、最新章节、「▶ 全集 · 连续阅读与自动播放」入口、章节目录（搜索/正倒序/状态/定位上次阅读/拖拽排序/重命名/删除/添加话/章节行 ⋮「设置章节封面…」「在此话前插入…」「在此话后插入…」；章节缩略图按封面规则显示，**v3.4 默认自动·人物优先：从倒数第二张起向前逐张离线检测人物，命中裁剪 3:4 片段，找不到人物回退倒数第二张无裁剪**）、「＋ 添加话」（新建空白话 / 从图片新建一话 / 从单话 ZIP / CBZ 新建一话，后两者可选末尾或中间插入）、顶栏 ⋮ 批量追加章节（从文件夹，或一次多选 ZIP / CBZ，每个单话包以包名为话名各成一话；预览页可逐话「设置第几话」指定插入位置，已有章节自动顺延，未指定追加末尾）/ **一键导入 ZIP（按话号定位：多选单话 ZIP/CBZ，按包名话号找空位插入，冲突不覆盖不顺延）** / 导出单本 ZIP / 删除漫画 |
 | 导入一话（v3.0） | 系统分享（单图 / 多图 / 单话 ZIP / CBZ）、打开方式、专用接口 `IMPORT_CHAPTER_V1`、应用内详情插入共用确认页：缩略图排序/倒序/恢复/拖动/排除/大图、坏图确认跳过、新建漫画或给已有漫画新增一话（搜索、同名抉择、书架勾选）、末尾/中间插入、章节序号选填纯数字与范围提示、自动默认号/样式继承、手动改号、内容查重、原子提交、成功结果与「查看新增章节 / 返回来源」 |
 | 外部批量追加（v3.2 / v3.3） | 其他 Android 软件通过专用接口 `APPEND_CHAPTERS_V2` 发送 1～200 个 ZIP/CBZ，`BOOK_TITLE` 匹配已有作品（不唯一或不同名时进入仅含已有作品的选择页），预览确认后批量追加；v3.3 起可用可选 `int[]` `CHAPTER_NUMBERS` 为每个包指定插入到第几话（0=末尾，多话合集包从起始号依次分配，已有章节自动顺延），未指定仍追加末尾；返回 `STATUS` / `CHAPTER_COUNT` / `IMAGE_COUNT` / `SKIPPED_CHAPTERS` / `MESSAGE` 汇总回执；读者模式门禁、与 V1 共用互斥锁、应用锁开启时先解锁、允许部分重复自动跳过或全部重复返回 `duplicate` |
 | 批量导入（作者） | 从文件夹、ZIP、CBZ 批量建书或追加章节：自动识别章节与封面/详情图/简介、预览确认、查重与同名处理、逐话暂存与断点续传、进度与失败提示 |
-| 章节封面（作者） | 自动倒数第二张 / 自动首张 / 从本话选图裁剪 / 从手机选图裁剪；3:4 预览 + 目录行小样、缩放拖动重置、恢复默认 |
+| 章节封面（作者） | 自动 · 人物优先（默认，倒数第二张起逐张离线检测人物并裁 3:4 480×640）/ 自动使用第一张有效图片 / 自动 · 倒数第二张（旧规则，不检测人物）/ 从本话选图裁剪 / 从手机选图裁剪；3:4 预览 + 目录行小样、缩放拖动重置、恢复默认；显示当前模式说明（如「已从倒数第二张起找到人物并裁剪 3:4」或「旧规则，不检测人物；第 N 张」） |
 | 阅读页 | 竖屏连续滚动、话内相邻图片 0 px 无缝（含普通图与超长图分区）、双击放大、双指缩放、进度条（「第 N / M 张 · XX%」）、目录跳转、上一话/下一话（自动跳过空章节）、精确恢复、长图分区、加载失败原位重试、自动标已读 |
+| 全集连续阅读（v3.4） | 详情页独立入口进入 `FullReaderScreen`：全部有效非空章节按目录顺序首尾 0 px 相接；底部紧凑播放条播放/暂停、当前章节与「第 x/y 张 · 全 N 张」、速度三档（慢 50 / 标准 100 / 快 160 dp/s，存偏好）；拖动 / 切后台 / 锁屏 / 宽度变化立即暂停并保存；到末尾提示「已到全集末尾」并禁用播放；顶部「继续上次」跳回上次章节位置；按所属章节回写进度与已读，跳读章节不补记；可见失败页暂停等待重试 |
 | 编辑漫画（作者） | 设置书架封面与详情大图、名称、简介；保存前可预览详情页草稿（章节封面规则与详情页一致） |
 | 图片管理（作者） | 批量导入图片、**从 ZIP / CBZ 导入本章**（一话一个包，多文件夹合集会被拒绝并提示去批量追加）、追加/插入/替换/删除/排序（拖动、按文件名自然排序、反转）、设为书架封面、把某张图设为章节封面（保存时裁剪为 3:4）、整话预览；保存期间防重复提交与防返回放弃；保存前不落库，取消自动清理新导入文件 |
 | 我的 | 切换读者/作者模式、发现新版本提示与忽略（缓存结果标明「上次发现」）、进入阅读设置/数据管理/应用锁/关于与更新（副标题同步检查状态与时间）、查看阅读记录（显示百分比或第 N / M 张）并继续阅读 |
@@ -303,7 +339,8 @@
 
 ## 数据与隐私
 
-- 数据全部在本机应用私有目录：`databases/mancang.db` + `files/library`（原图）、`files/thumbs`（缩略图）、`files/covers`（书架封面 `cover_*`、详情大图 `detail_*`、自选章节封面 `chapter_*`）、`files/import_jobs`（未完成导入任务的清单与暂存文件，不入备份，清理孤立文件时跳过）、`files/incoming`（v3.0 外部导入暂存会话与 `session.json`，不入备份，取消 / 结束即清理，启动时核验恢复）。
+- 数据全部在本机应用私有目录：`databases/mancang.db` + `files/library`（原图）、`files/thumbs`（缩略图；v3.4 人物优先自动章节缩略图在 `files/thumbs/chapter_auto/`，文件名带章节 ID + 页序签名 + 算法版本，无人物时写 `.none` 负缓存标记，均为本地派生缓存、不入备份、可自动重建）、`files/covers`（书架封面 `cover_*`、详情大图 `detail_*`、自选章节封面 `chapter_*`）、`files/import_jobs`（未完成导入任务的清单与暂存文件，不入备份，清理孤立文件时跳过）、`files/incoming`（v3.0 外部导入暂存会话与 `session.json`，不入备份，取消 / 结束即清理，启动时核验恢复）。
+- v3.4 人物检测模型 `efficientdet_lite0_int8.tflite` 随 APK 内置在 `assets/models/`，推理完全离线在本机 CPU 完成，不联网、不上传图片、不新增权限、不依赖 Google Play 服务；只检测图里有没有人物及人物框位置，不保存人脸特征或任何识别结果（仅本地保存裁剪后的章节缩略图缓存）。
 - 外部文件只通过本次授权读取 `content://` 临时复制到私有暂存，不请求相册全库权限、不长期持有外部授权、不上传任何文件或书库信息。V2 批量追加同样只读取外部软件本次随请求授权的内容 Uri，使用 `files/import_jobs` 暂存与提交，结束 / 取消后清理，不新增权限或联网行为；`CHAPTER_NUMBERS` 只作为插入位置规则在本地使用。
 - 应用锁数据保存在独立 SharedPreferences `app_lock`（`salt`、`hash`、`lock_pending`）：仅存 PBKDF2WithHmacSHA256 迭代 120,000 次的 16 字节随机盐与 256 位哈希（Base64），不保存明文密码，不写入备份、不上传、不参与更新检查；仅在冷启动 / 划掉后台后锁定，只按 Home 再回来不锁。锁屏时外部导入不会创建 ViewModel 或读取待导入文件。
 - 不申请存储权限（图片通过系统文档选择器导入），不参与系统云备份；除「检查更新」外没有任何联网行为，也不会上传任何漫画或阅读数据。
@@ -324,13 +361,13 @@ files/<文件名>        被引用的原图、书架封面、详情大图与自�
 
 ## 从旧版本升级
 
-直接覆盖安装 `mancang-v3.3.0.apk`（同签名，v1.0.0 / v2.0.0 / v2.0.1 / v2.1.0 / v2.1.1 / v3.0.0 / v3.1.0 / v3.2.0 均可直接覆盖）：从 v1 / v2.0.x 首次启动自动执行 Room 迁移（1→2→3 或 2→3），从 v2.1.x / v3.0.0 / v3.1.0 / v3.2.0 升级不涉及数据库结构变化；原有漫画、章节、图片、双封面、书架封面、阅读状态、导入任务与进度全部保留；旧章节的封面规则默认为「倒数第二张」（与 v2.0.1 缩略图一致），旧进度下次打开阅读后补齐百分比。v3.0 新增的系统分享接收入口（`ExternalImportActivity`）与打开方式随安装生效；v3.2.0 新增的批量追加接收组件（`ExternalBatchAppendActivity`）与 `APPEND_CHAPTERS_V2` action 随安装生效，V1 保持兼容；v3.3.0 起 V2 新增可选 `CHAPTER_NUMBERS`、批量追加预览支持逐话指定位置，应用锁默认关闭，需在「我的 → 应用锁」自行开启（升级不会改变已有书库或自动加锁）；旧书库若已有重复章节号会原样保留并在相关界面标注冲突，不强制改写，但新的插入 / 改号 / 空白话 / 重命名 / 恢复 / 批量指定位置操作不会产生新的重复编号。v3.1.0 读取旧版更新偏好与旧缓存时自动兼容（旧缓存按备用 API 来源读取并重新校验，不参与新主渠道 304；旧限流状态没有则从零开始）；旧版（v3.0.0 及更早）不会主动读取 `version.json`，首次升级请从 GitHub Releases v3.3.0 附件下载覆盖安装，此后按双渠道流程检查。新增的批量导入、章节封面设置、章节 ZIP 导入、插入一话与批量追加指定位置等入口仅在作者模式下显示。
+直接覆盖安装 `mancang-v3.4.0.apk`（同签名，v1.0.0 / v2.0.0 / v2.0.1 / v2.1.0 / v2.1.1 / v3.0.0 / v3.1.0 / v3.2.0 / v3.3.0 均可直接覆盖）：从 v1 / v2.0.x 首次启动自动执行 Room 迁移（1→2→3 或 2→3），从 v2.1.x / v3.0.0 / v3.1.0 / v3.2.0 / v3.3.0 升级不涉及数据库结构变化；原有漫画、章节、图片、双封面、书架封面、阅读状态、导入任务与进度全部保留；旧章节的封面规则**在 v3.4 起默认模式 0 解释为「自动·人物优先」**，已有章节缩略图会按新规则在查看时自动生成并在首次打开时略慢；若希望某话继续使用旧版「倒数第二张无裁剪」，可在该话 ⋮「设置章节封面…」选「自动 · 倒数第二张（旧规则，不检测人物）」；旧进度下次打开阅读后补齐百分比。v3.0 新增的系统分享接收入口（`ExternalImportActivity`）与打开方式随安装生效；v3.2.0 新增的批量追加接收组件（`ExternalBatchAppendActivity`）与 `APPEND_CHAPTERS_V2` action 随安装生效，V1 保持兼容；v3.3.0 起 V2 新增可选 `CHAPTER_NUMBERS`、批量追加预览支持逐话指定位置，应用锁默认关闭，需在「我的 → 应用锁」自行开启（升级不会改变已有书库或自动加锁）；旧书库若已有重复章节号会原样保留并在相关界面标注冲突，不强制改写，但新的插入 / 改号 / 空白话 / 重命名 / 恢复 / 批量指定位置操作不会产生新的重复编号。v3.4.0 新增 ZIP 一键定位追加（首页 FAB 第 4 项与详情 ⋮ 均在作者模式显示）、人物优先章节缩略图与全集连续阅读；人物缩略图缓存为本地派生数据，升级不清空，备份仍为 schema 3（`coverMode` 新增显式值 3 = 旧规则倒数第二张，旧备份无 3 仍兼容；备份不含人物缓存文件）。v3.1.0 读取旧版更新偏好与旧缓存时自动兼容（旧缓存按备用 API 来源读取并重新校验，不参与新主渠道 304；旧限流状态没有则从零开始）；旧版（v3.0.0 及更早）不会主动读取 `version.json`，首次升级请从 GitHub Releases v3.4.0 附件下载覆盖安装，此后按双渠道流程检查。新增的批量导入、章节封面设置、章节 ZIP 导入、插入一话与批量追加指定位置等入口仅在作者模式下显示。
 
 ---
 
 ## 技术栈
 
-Kotlin 2.0.21 · Jetpack Compose（BOM 2024.06.00，Material 3）· Navigation 用轻量自研返回栈 · Room 2.6.1（KSP）· Coil 2.7.0 · Reorderable 2.3.3 · kotlinx-serialization-json 1.7.3 · Coroutines 1.8.1 · Lifecycle 2.7.0 · AGP 8.2.2 · Gradle 8.3 · JDK 17 · compileSdk/targetSdk 34 · minSdk 26。
+Kotlin 2.0.21 · Jetpack Compose（BOM 2024.06.00，Material 3）· Navigation 用轻量自研返回栈 · Room 2.6.1（KSP）· Coil 2.7.0 · Reorderable 2.3.3 · kotlinx-serialization-json 1.7.3 · Coroutines 1.8.1 · Lifecycle 2.7.0 · **MediaPipe Tasks Vision 0.10.14（Object Detector，离线人物检测；内置 EfficientDet-Lite0 int8 模型）** · AGP 8.2.2 · Gradle 8.3 · JDK 17 · compileSdk/targetSdk 34 · minSdk 26。
 
 ## 工程结构
 
@@ -350,6 +387,8 @@ app/src/main/java/com/mancang/shelf/
 │  ├─ ExternalImportContract.kt  v3.0 外部导入协议：动作 / extras / 格式判断 / 参数清洗 / V1 返回码
 │  ├─ ExternalBatchAppendContract.kt v3.2 外部批量追加协议：`APPEND_CHAPTERS_V2` 动作与组件常量、`ClipData` / `BOOK_TITLE` / `CHAPTER_TITLES` / `CHAPTER_NUMBERS` / `REQUEST_ID` 解析与校验、回执 extras 构造与消息清洗
 │  ├─ AppLockManager.kt       v3.3 应用锁状态与持久化：`app_lock` SharedPreferences（salt/hash/lock_pending）、`enabled/locked` StateFlow、enable/changePassword/disable/unlock/onTaskRemoved；密码只存加盐哈希
+│  ├─ ChapterAutoThumbService.kt v3.4 人物优先章节缩略图服务：从倒数第二张起逐张检测，命中即按 3:4 裁剪输出 480×640 JPEG 到 `files/thumbs/chapter_auto/`，无人物写 `.none` 负缓存；并发 1 + 同键单飞 + 可取消；检测器不可用不写标记；负责失效缓存清理
+│  ├─ PersonDetector.kt      v3.4 离线人物检测薄封装：MediaPipe ObjectDetector + 内置 `assets/models/efficientdet_lite0_int8.tflite`；检测前最长边约 640 px 缩放；把像素框归一化到 0..1；所有加载 / 推理 / 坏图异常返回 null 或空列表，不崩溃
 │  ├─ ExternalImporter.kt     v3.0 外部单话接收与预检：私有暂存、坏图与格式检查、单话 ZIP/CBZ 布局、会话清单与启动恢复
 │  ├─ ChapterContentDigest.kt v3.0 章节内容摘要（按最终页序的 SHA-256 组合）用于内容与顺序查重
 │  ├─ BackupManager.kt        备份导出/只读校验 inspect/恢复（schema 3，兼容 schema 1/2 与旧 covers/ 目录）；v3.0 恢复前检查同书重复章节号
@@ -364,6 +403,11 @@ app/src/main/java/com/mancang/shelf/
 │  ├─ ChapterNumbering.kt     v3.0 章节编号与插入规则：标题解析（阿拉伯/中文/补零/单位/副标题）、样式继承与渲染、插入范围与默认号、同书唯一、手动改号、单话 ZIP 外壳目录与多话判断
 │  ├─ BatchPlacement.kt       v3.3 批量追加指定位置纯规则：新话按目标号插入、已有带编号章节顺延、保留编号样式/补零/副标题、未编号章节保持原位、多目标升序、无编号书按目录下标、规划错误校验
 │  ├─ AppLockHasher.kt        v3.3 应用锁密码纯 JVM 哈希：4～8 位 ASCII 数字校验、PBKDF2WithHmacSHA256 120000 次、16 字节随机盐、256 位输出、Base64 编码、常量时间校验
+│  ├─ ChapterArchiveName.kt   v3.4 ZIP 一键定位纯规则：从压缩包文件名识别话号与样式（明确话号 / 纯数字推断 / 无法识别）/ 多话合集拒判 / 生成最终话名与尾部空格折叠
+│  ├─ VacantChapterPlacement.kt v3.4 ZIP 一键定位落点规则：在目标书现有章节号中找空位、位置冲突判定、目标书无编号时按未定位追加末尾、最终目录顺序预测
+│  ├─ PersonThumbRules.kt     v3.4 人物缩略图纯规则：`ALGO_VERSION = person_v2`、框过滤（置信度 / 面积 / 边长）、相邻框合并、主人物选择、3:4 裁剪窗、像素框归一化 `normalizeBox`、候选页顺序（倒数第二张向前、最后一张不参与）、缓存签名与失效清理
+│  ├─ FullReaderLayout.kt     v3.4 全集布局纯规则：全部有效非空章节首尾 0 px 拼接项、章节起始下标、当前点定位 `fullReaderPoint`、目标定位 `fullReaderTargetForChapter`、话末判定 `fullChapterReachedEnd`
+│  ├─ ReaderAutoScroll.kt     v3.4 自动滚动纯规则：三档速度 50 / 100 / 160 dp/s、按真实帧间隔与单帧上限计算位移并保留不足 1 px 余量、速度文案
 │  ├─ NaturalOrder.kt / ChapterNaming.kt / ProgressResolver.kt / Format.kt   v1 已有工具
 └─ ui/
    ├─ AppRoot.kt              Screen 返回栈（含 ChapterCover / Import / v3.0 InternalImport / v3.3 AppLock）、authorOnly 拦截、模式切换弹栈、导入状态机根部持有、启动恢复未完成任务与外部暂存恢复
@@ -377,7 +421,10 @@ app/src/main/java/com/mancang/shelf/
    ├─ AllComicsScreen.kt      全部漫画（搜索 / 拖动排序 / 「＋ 新建 / 导入」/ 未完成导入横幅）
    ├─ MyShelfScreen.kt        我的书架（继续阅读 / 排序 / 管理移出）
    ├─ DetailScreen.kt         详情页（大图、双按钮、目录、章节封面入口、批量追加菜单可多选 ZIP、单本导出；v3.0 添加话可从图片 / 单话 ZIP 插入、章节菜单在此话前后插入）
-   ├─ ReaderScreen.kt         阅读页（精确恢复 / 长图分区 / 百分比进度 / 空章节跳过 / 背景色；v3.1 移除页间 4dp Spacer，话内图片 0px 无缝，超长图末段 bottomFraction 与下段 topFraction 同源）
+   ├─ ReaderScreen.kt         阅读页（精确恢复 / 长图分区 / 百分比进度 / 空章节跳过 / 背景色；v3.1 移除页间 4dp Spacer，话内图片 0px 无缝，超长图末段 bottomFraction 与下段 topFraction 同源；v3.4 `ReaderItemView` 增 `reportStateAlways` 供全集页上报每项加载状态，单话默认行为不变）
+   ├─ FullReaderScreen.kt     v3.4 全集连续阅读与自动播放：LazyColumn 首尾相接、底部播放条、速度菜单、继续上次、播放逐帧滚动、拖动 / 切后台 / 宽度变化 / 失败页暂停、进度与已读回写、末尾提示与禁用播放
+   ├─ OneClickImportScreen.kt v3.4 ZIP 一键定位界面：结果页 / 预览页（每包识别话号与最终话名、定位预览与最终目录顺序、位置冲突 / 多话包 / 重复项提示、移除 / 重新选择压缩包 / 改用批量追加、导入按钮）、完成页
+   ├─ OneClickImportViewModel.kt v3.4 ZIP 一键定位状态机：选包扫描、目标作品选择与加载、去重与冲突计算、重新选择 / 移除、改用批量追加跳转、提交与结果；过滤内容重复项，无任务可写时兜底完成
    ├─ ProfileScreen.kt        我的（新模式卡片、实时更新提示与失败旧缓存「上次发现」提示、关于与更新副标题同步、应用锁入口与已开启/未开启副标题、阅读记录）
    ├─ MainScreen.kt / MainActivity.kt 底部三栏导航；v3.3 主界面在顶层按应用锁状态先显示 AppLockScreen，锁屏返回 moveTaskToBack(true)
    ├─ ReadingSettingsScreen.kt / DataManageScreen.kt
@@ -389,12 +436,16 @@ app/src/main/java/com/mancang/shelf/
    ├─ TrashScreen.kt          回收站（恢复 / 彻底删除 / 清空；v3.0 恢复章节编号冲突提示）
    ├─ Common.kt / Widgets.kt  公共弹窗、封面回退、chapterCoverFor（章节封面规则）、progressLabel（百分比文案）、ContinueCard 等
    └─ theme/Theme.kt          Material 3 浅色/深色主题
-app/src/test/java/com/mancang/shelf/   154 个 JVM 单元测试（17 个测试类：UpdateEngineTest 36、UpdateProtocolTest 10、UpdateCheckCoordinatorTest 5、UpdateErrorClassifierTest 9、VersionCompareTest 8、BackupManifestTest 5、ExternalImportContractTest 4、ExternalBatchAppendContractTest 12、ChapterNamingTest 6、ChapterNumberingTest 10、ImportRulesTest 8、NaturalOrderTest 6、ProgressResolverTest 6、ReaderLayoutTest 9、ReaderProgressTest 6、BatchPlacementTest 10、AppLockHasherTest 4）
+app/src/test/java/com/mancang/shelf/   **190 个 JVM 单元测试（22 个测试类）**：BackupManifestTest 5、ExternalImportContractTest 4、ExternalBatchAppendContractTest 12、UpdateEngineTest 36、UpdateProtocolTest 10、UpdateCheckCoordinatorTest 5、UpdateErrorClassifierTest 9、VersionCompareTest 8、ChapterNamingTest 6、ChapterNumberingTest 10、ImportRulesTest 8、NaturalOrderTest 6、ProgressResolverTest 6、ReaderLayoutTest 9、ReaderProgressTest 6、BatchPlacementTest 10、AppLockHasherTest 4、**ChapterArchiveNameTest 8、VacantChapterPlacementTest 10、PersonThumbRulesTest 9、FullReaderLayoutTest 6（含 ReaderAutoScrollTest 3）**
 .github/scripts/generate_version.py     v3.1 Pages 版本清单生成/校验脚本（仅标准库：fetch-latest / build / verify-latest，校验 APK 清单与签名指纹、SHA256、附件命名）
 .github/workflows/publish-version.yml   v3.1 Pages 发布工作流（release published / workflow_dispatch、签名校验、串行部署、部署前 verify-latest 防旧任务覆盖）
-site/index.html             GitHub Pages 静态介绍页（无外部资源；v3.3 增加批量指定位置与应用锁说明）
-release/                     APK（v1.0.0 ~ v3.3.0）与 SHA256SUMS.txt（9 行）
-ProjectPlan/                 计划书（projectplan2.0.txt、projectplan2.1.txt、projectplan3.0.txt、projectplan3.1.txt）
+site/index.html             GitHub Pages 静态介绍页（无外部资源；v3.4 增加 ZIP 一键定位、人物优先缩略图与全集连续阅读说明）
+release/                     APK（v1.0.0 ~ v3.4.0）与 SHA256SUMS.txt（10 行）
+ProjectPlan/                 计划书（projectplan2.0.txt、projectplan2.1.txt、projectplan3.0.txt、projectplan3.1.txt、projectplan3.2.txt）
+docs/icon.png                应用图标原图
+docs/THIRD_PARTY_NOTICES.md  第三方开源组件与模型声明（MediaPipe Tasks Vision 0.10.14 Apache-2.0、EfficientDet-Lite0 int8 模型来源与内置路径）
+app/src/main/assets/models/efficientdet_lite0_int8.tflite v3.4 内置离线人物检测模型（4,602,795 字节，随 APK 打包）
+app/proguard-rules.pro       Release R8 规则（保留 MediaPipe、Flogger 原始类名与 protobuf 生成类字段，关闭 AutoValue 相关缺失类告警）
 docs/icon.png                应用图标原图
 docs/漫藏V1接口对接说明.md    V1 单章导入接口对接说明（含 Kotlin 示例、FileProvider、常见问题、v3.3 应用锁取消说明）
 docs/漫藏批量追加章节接口V2对接说明.md  V2 批量追加接口对接说明（v3.3 起含 CHAPTER_NUMBERS 逐包指定第几话、协议、回执、回传时机、Kotlin/Java 示例、真机验证）
@@ -407,7 +458,7 @@ app/src/main/AndroidManifest.xml  仅 INTERNET 权限；MainActivity + v3.0 Exte
 ```powershell
 $env:JAVA_HOME = "<JDK 17 路径>"
 $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools
-# 单元测试（154 个）
+# 单元测试（190 个）
 .\gradlew.bat :app:testDebugUnitTest
 # 签名 Release APK → app/build/outputs/apk/release/app-release.apk
 .\gradlew.bat :app:assembleRelease
@@ -418,9 +469,17 @@ $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools
 
 ## 测试与验证
 
-**JVM 单元测试（154 个，全部通过）**：`BackupManifestTest`(5)、`ExternalImportContractTest`(4)、`ExternalBatchAppendContractTest`(12)、`UpdateEngineTest`(36)、`UpdateProtocolTest`(10)、`UpdateCheckCoordinatorTest`(5)、`UpdateErrorClassifierTest`(9)、`VersionCompareTest`(8)、`ChapterNamingTest`(6)、`ChapterNumberingTest`(10)、`ImportRulesTest`(8)、`NaturalOrderTest`(6)、`ProgressResolverTest`(6)、`ReaderLayoutTest`(9)、`ReaderProgressTest`(6)、`BatchPlacementTest`(10)、`AppLockHasherTest`(4)。
+**JVM 单元测试（190 个，全部通过）**：`BackupManifestTest`(5)、`ExternalImportContractTest`(4)、`ExternalBatchAppendContractTest`(12)、`UpdateEngineTest`(36)、`UpdateProtocolTest`(10)、`UpdateCheckCoordinatorTest`(5)、`UpdateErrorClassifierTest`(9)、`VersionCompareTest`(8)、`ChapterNamingTest`(6)、`ChapterNumberingTest`(10)、`ImportRulesTest`(8)、`NaturalOrderTest`(6)、`ProgressResolverTest`(6)、`ReaderLayoutTest`(9)、`ReaderProgressTest`(6)、`BatchPlacementTest`(10)、`AppLockHasherTest`(4)、`ChapterArchiveNameTest`(8)、`VacantChapterPlacementTest`(10)、`PersonThumbRulesTest`(9)、`FullReaderLayoutTest`(6)、`ReaderAutoScrollTest`(3)。
 
-**真机实测**（联想 TB321FU 平板 `HA2CMD94`，Android 16 / API 36，1600×2560 @400dpi）：
+**真机实测**（联想 TB321FU 平板 `HA2CMD94`，Android 16 / API 36，横屏 2560×1600）：
+
+*v3.4.0 ZIP 一键定位、人物优先章节缩略图与全集连续阅读（2026-12-23，联想平板 HA2CMD94 / Android 16）*
+- **覆盖安装**：最终 APK `release/mancang-v3.4.0.apk`（30,141,818 字节，SHA-256 `3736bce6ed941dd4aeb78ae09977efec641447c2d3ac234c80196fab40340880`）覆盖安装成功，versionCode 10 / versionName 3.4.0，原 4 本书保留。
+- **ZIP 一键定位**：首页 FAB 第 4 项与详情 ⋮「一键导入 ZIP（按话号定位）」两个入口均实测通过；建测试书 `一键定位测试`、`无编号测试`；7 包预览「已选 7 个压缩包 · 本次将导入 6 话」，008 识别为第 08 话；多话合集 / 第3-5话 / 第3卷 / 番外 不定位追加；移除、重新选择（第06话）、改用批量追加、位置冲突（第05话 抢占）、内容重复（第05话 跳过）、同批同号（第06话 同名甲 / 乙）、无编号目标书 + 第05话 无编号新章、第09话 三段空位插入第 7 位、追加第12话、第13话 离线空位插入第 13 位均符合预期。
+- **人物章节缩略图**：真机先暴露并修复了三个 Release 专有问题（R8 裁剪 Flogger / protobuf 导致检测器创建失败；MediaPipe 返回像素框未归一化导致 `usable=0`），修复后第 01 / 02 / 05 / 06 / 09 / 12 / 13 话目录缩略图显示人物裁剪；第 02 话 3 页中倒数第二张为风景，向前命中第 1 页人物；第 09 话同规则；无人物章节回退旧规则风景。封面设置页显示「自动 · 人物优先（已从倒数第二张起找到人物并裁剪 3:4）」，切「自动 · 倒数第二张（旧规则，不检测人物）」保存后显示「（旧规则，不检测人物；第 2 张）」，切回恢复；飞行模式下导入新章 `第13话 离线` 仍成功生成人物缩略图，离线推理通过。
+- **全集连续阅读**：详情页入口「▶ 全集 · 连续阅读与自动播放」位于最新章节与章节目录之间；打开显示「全集 ·《一键定位测试》/ 第01话 开端 / 第 1 / 3 张 · 全 22 张 / ▶ / 速度：标准 · 100 dp/s」，首次打开无「继续上次」；点 ▶ 变 ⏸ 并以 100 dp/s 滚动，出现「继续上次」；切「快 · 160 dp/s」生效且重进沿用；拖动立即暂停，跨第 01 话末页到第 02 话首页时标题切为「第02话 雨夜」且无分隔控件 / 空白；退出再进默认回第 01 话第 1 张，点顶部「继续上次」跳回第 02 话第 1 张；播放中按 Home 再回来自动暂停为 ▶；滚到第 12 话第 3 张显示「已到全集末尾」，点 ▶ 不启动；详情各话状态与进度正确回写（第 01~13 话已读，出现「继续阅读」）；已把速度恢复标准。
+- **回归与清理**：单话阅读第 02 话正常（第 1 / 3 张 · 0%）；「我的」应用锁未开启；测试书 `一键定位测试`、`无编号测试` 已移入回收站并彻底删除，回收站仅剩历史项；首页恢复原有 4 本（Star Under Sky / StarSea / StarSea_ZIP / 家政姐姐）；删除 `/sdcard/Download/v34` 及临时截图，关闭飞行模式。
+- **未真机覆盖**：人物设置页「自动使用第一张有效图片」保存、从本话 / 手机选图裁剪、自选封面缺失回退提示、清理孤立文件对人物缓存的计数；全集失败页暂停 / 空章节跳过 / 超长图跨分区滚动 / 旋转或分屏宽度变化暂停 / 跳读章节不补记；旧批量追加完整提交、V1 / V2 外部接口在 v3.4.0 上的回归、备份恢复含封面规则模式 3 的往返。
 
 *v3.3.0 批量追加指定位置与应用锁（2026-12-23，联想 TB321FU / Android 16 / 1600×2560）*
 - **覆盖安装与版本**：候选 APK（`adb install -r`）覆盖安装成功，`versionCode=9 / versionName=3.3.0`，原 4 本书（Star Under Sky / StarSea / StarSea_ZIP / 家政姐姐）与作者模式保留；最终 APK `release/mancang-v3.3.0.apk` 2,426,014 字节，SHA-256 `05ab19e2ca9471d860b6786e1564a18f8e584631ba1b4ca5a71eaa4fbca168db`，`release/SHA256SUMS.txt` 9 行。
@@ -517,6 +576,10 @@ $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools
 | Coil | 图片加载与缓存 | Apache-2.0 |
 | Reorderable（sh.calvin.reorderable） | 书架/章节/图片拖动排序 | Apache-2.0 |
 | kotlinx.coroutines / kotlinx.serialization | 协程、JSON | Apache-2.0 |
+| MediaPipe Tasks Vision（object-detector 0.10.14） | v3.4 离线人物检测（内置 EfficientDet-Lite0 int8 模型，随 APK 分发） | Apache-2.0 |
+| Flogger / protobuf-javalite / Guava 等（MediaPipe 传递依赖） | MediaPipe 运行支撑，Release 以 R8 规则保留必要类 | Apache-2.0 / BSD |
 | JUnit 4 | 单元测试 | EPL-1.0 |
+
+第三方组件的许可文本与模型来源见 [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md)。
 
 本项目采用 MIT 许可，见 [`LICENSE`](LICENSE)。

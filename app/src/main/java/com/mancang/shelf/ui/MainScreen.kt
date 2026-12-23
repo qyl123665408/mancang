@@ -47,6 +47,7 @@ fun MainScreen(
     onCreateComic: () -> Unit,
     onImportFolder: () -> Unit,
     onImportZip: () -> Unit,
+    onImportOneClickZip: () -> Unit = {},
     onResumeImport: () -> Unit,
     onDiscardImport: () -> Unit,
     onOpenReader: (comicId: Long, chapterId: Long) -> Unit,
@@ -99,6 +100,7 @@ fun MainScreen(
                     onCreateComic = onCreateComic,
                     onImportFolder = onImportFolder,
                     onImportZip = onImportZip,
+                    onImportOneClickZip = onImportOneClickZip,
                     onResumeImport = onResumeImport,
                     onDiscardImport = onDiscardImport,
                 )

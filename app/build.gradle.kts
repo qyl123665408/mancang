@@ -23,9 +23,13 @@ android {
         applicationId = "com.mancang.shelf"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "3.3.0"
+        versionCode = 10
+        versionName = "3.4.0"
         vectorDrawables { useSupportLibrary = true }
+        ndk {
+            // MediaPipe 人物检测只用到 ARM 原生库，去掉模拟器 x86 库可省约 21MB
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     signingConfigs {
@@ -77,6 +81,9 @@ android {
             excludes += "/META-INF/DEPENDENCIES"
         }
     }
+    androidResources {
+        noCompress += "tflite"
+    }
 }
 
 dependencies {
@@ -108,6 +115,9 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     // Reorderable：书架、章节、图片的拖动排序
     implementation("sh.calvin.reorderable:reorderable:2.3.3")
+
+    // 3.4 章节人物缩略图：MediaPipe Tasks Vision Object Detector（离线，模型随 APK 打包，不依赖 Play 服务）
+    implementation("com.google.mediapipe:tasks-vision:0.10.14")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")

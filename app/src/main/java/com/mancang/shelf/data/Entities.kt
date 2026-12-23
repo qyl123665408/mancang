@@ -65,9 +65,21 @@ object ReadState {
  * 排序、替换、删除和恢复后都按当前有效图片顺序重新计算；自选封面缺失 / 解码失败时回退到 [AUTO_SECOND_LAST]。
  */
 object ChapterCoverMode {
+    /**
+     * 3.4 起 0 的语义改为「自动 · 人物优先（默认）」：从倒数第二张有效图向前逐张离线检测人物，
+     * 查到第一张可用人物就裁剪 3:4 480×640 作为章节缩略图；都没找到时回退旧的「倒数第二张无裁剪」。
+     * 旧备份里缺省 / 0 的值不需要迁移，直接按此默认解释。
+     */
     const val AUTO_SECOND_LAST = 0
+
+    /** 3.4 新默认值别名：自动 · 人物优先（倒数第二张起） */
+    const val AUTO_PERSON = 0
+
     const val AUTO_FIRST = 1
     const val CUSTOM = 2
+
+    /** 3.4 新增显式选项：自动 · 倒数第二张（旧规则，不检测人物、不裁剪） */
+    const val AUTO_LEGACY_SECOND_LAST = 3
 }
 
 @Entity(

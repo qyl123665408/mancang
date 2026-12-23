@@ -86,6 +86,9 @@ import java.io.File
 
 /** 章节封面设置页的选择状态。 */
 private sealed interface CoverChoice {
+    /** 3.4 默认：自动 · 人物优先（倒数第二张起逐张找人物，命中即裁 3:4；无人物回退倒数第二张无裁剪） */
+    data object AutoPerson : CoverChoice
+    /** 3.4 显式旧规则：自动 · 倒数第二张（不检测人物、不裁剪） */
     data object AutoSecond : CoverChoice
     data object AutoFirst : CoverChoice
     data class Page(val fileName: String) : CoverChoice
@@ -109,6 +112,7 @@ fun ChapterCoverScreen(
     chapterId: Long,
     repo: LibraryRepository,
     imageStore: ImageStore,
+    autoThumbs: com.mancang.shelf.data.ChapterAutoThumbService? = null,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -118,7 +122,7 @@ fun ChapterCoverScreen(
     var chapter by remember { mutableStateOf<ChapterEntity?>(null) }
     var pages by remember { mutableStateOf<List<PageEntity>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    var choice by remember { mutableStateOf<CoverChoice>(CoverChoice.AutoSecond) }
+    var choice by remember { mutableStateOf<CoverChoice>(CoverChoice.AutoPerson) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
     var panY by remember { mutableFloatStateOf(0f) }
@@ -135,8 +139,9 @@ fun ChapterCoverScreen(
         if (ch != null) {
             choice = when (ch.chapterCoverMode) {
                 ChapterCoverMode.AUTO_FIRST -> CoverChoice.AutoFirst
-                ChapterCoverMode.CUSTOM -> if (!ch.chapterCoverFileName.isNullOrBlank() && imageStore.coverFile(ch.chapterCoverFileName!!).exists()) CoverChoice.SavedCustom else CoverChoice.AutoSecond
-                else -> CoverChoice.AutoSecond
+                ChapterCoverMode.AUTO_LEGACY_SECOND_LAST -> CoverChoice.AutoSecond
+                ChapterCoverMode.CUSTOM -> if (!ch.chapterCoverFileName.isNullOrBlank() && imageStore.coverFile(ch.chapterCoverFileName!!).exists()) CoverChoice.SavedCustom else CoverChoice.AutoPerson
+                else -> CoverChoice.AutoPerson // 0 = 3.4 默认人物优先；未知值同样按新默认
             }
         }
         loading = false
@@ -188,11 +193,12 @@ fun ChapterCoverScreen(
                 repo.saveChapterCover(
                     chapterId,
                     when (c) {
-                        is CoverChoice.AutoSecond -> com.mancang.shelf.data.ChapterCoverEdit.AutoSecondLast
+                        is CoverChoice.AutoPerson -> com.mancang.shelf.data.ChapterCoverEdit.AutoPerson
+                        is CoverChoice.AutoSecond -> com.mancang.shelf.data.ChapterCoverEdit.AutoLegacySecondLast
                         is CoverChoice.AutoFirst -> com.mancang.shelf.data.ChapterCoverEdit.AutoFirst
                         is CoverChoice.Page -> com.mancang.shelf.data.ChapterCoverEdit.FromPage(c.fileName, cropSpec())
                         is CoverChoice.UriImg -> com.mancang.shelf.data.ChapterCoverEdit.FromUri(c.uri, cropSpec())
-                        is CoverChoice.SavedCustom -> com.mancang.shelf.data.ChapterCoverEdit.AutoSecondLast
+                        is CoverChoice.SavedCustom -> com.mancang.shelf.data.ChapterCoverEdit.AutoPerson
                     },
                 )
             }
@@ -213,7 +219,26 @@ fun ChapterCoverScreen(
     val validPages = remember(pages) { pages.filter { imageStore.pageFile(it.fileName).exists() } }
     val autoSecondPage: PageEntity? = if (validPages.size >= 2) validPages[validPages.size - 2] else validPages.firstOrNull()
     val autoFirstPage: PageEntity? = validPages.firstOrNull()
+    // 3.4：选择「自动 · 人物优先」时异步生成 / 读取人物裁剪预览（离线，不阻塞界面）
+    var autoPersonFile by remember(chapterId) { mutableStateOf<File?>(null) }
+    var autoPersonChecked by remember(chapterId) { mutableStateOf(false) }
+    LaunchedEffect(choice, validPages, autoThumbs) {
+        if (choice is CoverChoice.AutoPerson) {
+            if (validPages.isEmpty() || autoThumbs == null) {
+                autoPersonFile = null
+                autoPersonChecked = true
+            } else {
+                autoPersonChecked = false
+                autoPersonFile = autoThumbs.loadOrGenerate(chapterId, validPages)
+                autoPersonChecked = true
+            }
+        } else {
+            autoPersonFile = null
+            autoPersonChecked = false
+        }
+    }
     val previewFile: File? = when (val c = choice) {
+        is CoverChoice.AutoPerson -> autoPersonFile ?: autoSecondPage?.let { imageStore.pageFile(it.fileName) }
         is CoverChoice.AutoSecond -> autoSecondPage?.let { imageStore.pageFile(it.fileName) }
         is CoverChoice.AutoFirst -> autoFirstPage?.let { imageStore.pageFile(it.fileName) }
         is CoverChoice.Page -> imageStore.pageFile(c.fileName)
@@ -223,12 +248,19 @@ fun ChapterCoverScreen(
     val previewModel: Any? = when (val c = choice) {
         is CoverChoice.UriImg -> c.uri
         is CoverChoice.Page -> imageStore.pageFile(c.fileName)
+        is CoverChoice.AutoPerson -> autoPersonFile ?: autoSecondPage?.let { imageStore.pageFile(it.fileName) }
         is CoverChoice.AutoSecond -> autoSecondPage?.let { imageStore.pageFile(it.fileName) }
         is CoverChoice.AutoFirst -> autoFirstPage?.let { imageStore.pageFile(it.fileName) }
         is CoverChoice.SavedCustom -> chapter?.chapterCoverFileName?.let { imageStore.coverFile(it) }?.takeIf { it.exists() }
     }
     val ruleLabel = when (val c = choice) {
-        is CoverChoice.AutoSecond -> if (autoSecondPage == null) "暂无图片（占位）" else "自动 · 倒数第二张（第 ${validPages.indexOf(autoSecondPage) + 1} 张）"
+        is CoverChoice.AutoPerson -> when {
+            validPages.isEmpty() -> "暂无图片（占位）"
+            autoPersonFile != null -> "自动 · 人物优先（已从倒数第二张起找到人物并裁剪 3:4）"
+            !autoPersonChecked -> "自动 · 人物优先（正在从倒数第二张起逐张查找人物…）"
+            else -> "自动 · 人物优先（未找到合适人物，回退倒数第二张无裁剪）"
+        }
+        is CoverChoice.AutoSecond -> if (autoSecondPage == null) "暂无图片（占位）" else "自动 · 倒数第二张（旧规则，不检测人物；第 ${validPages.indexOf(autoSecondPage) + 1} 张）"
         is CoverChoice.AutoFirst -> if (autoFirstPage == null) "暂无图片（占位）" else "自动 · 第一张"
         is CoverChoice.Page -> "自选 · 本话第 ${pages.indexOfFirst { it.fileName == c.fileName } + 1} 张（可裁剪）"
         is CoverChoice.UriImg -> "自选 · 手机图片（可裁剪）"
@@ -261,7 +293,7 @@ fun ChapterCoverScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         OutlinedButton(
-                            onClick = { choice = CoverChoice.AutoSecond },
+                            onClick = { choice = CoverChoice.AutoPerson },
                             enabled = !saving,
                             modifier = Modifier.weight(1f),
                         ) { Text("恢复默认", maxLines = 1) }
@@ -466,11 +498,11 @@ fun ChapterCoverScreen(
                         modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
                     )
                     ChoiceRow(
-                        title = "自动使用倒数第二张有效图片",
-                        subtitle = "默认规则：排序、替换、删除后按当前有效图片自动重算；只有一张时用这一张，没有图片显示占位",
-                        selected = choice is CoverChoice.AutoSecond,
+                        title = "自动 · 人物优先（倒数第二张起，默认）",
+                        subtitle = "从倒数第二张有效图向前逐张离线检测人物，查到第一张可用人物立即裁剪为 3:4（480×640）；都没有人物时回退倒数第二张无裁剪；最后一张不参与查找",
+                        selected = choice is CoverChoice.AutoPerson,
                         enabled = !saving,
-                        onClick = { choice = CoverChoice.AutoSecond },
+                        onClick = { choice = CoverChoice.AutoPerson },
                     )
                     ChoiceRow(
                         title = "自动使用第一张有效图片",
@@ -478,6 +510,13 @@ fun ChapterCoverScreen(
                         selected = choice is CoverChoice.AutoFirst,
                         enabled = !saving,
                         onClick = { choice = CoverChoice.AutoFirst },
+                    )
+                    ChoiceRow(
+                        title = "自动 · 倒数第二张（旧规则）",
+                        subtitle = "旧版本默认：直接使用倒数第二张有效图片，不检测人物、不裁剪；只有一张时用这一张",
+                        selected = choice is CoverChoice.AutoSecond,
+                        enabled = !saving,
+                        onClick = { choice = CoverChoice.AutoSecond },
                     )
                     ChoiceRow(
                         title = "从本话选择图片并裁剪",
@@ -503,7 +542,7 @@ fun ChapterCoverScreen(
                         )
                     }
                     Text(
-                        "保存后立即生效：详情页目录与章节目录行都会使用新的章节封面；备份会包含封面规则与自选封面文件。",
+                        "保存后立即生效：详情页目录与章节目录行都会使用新的章节封面；备份只包含封面规则与自选封面文件（人物裁剪图是本地派生缓存，不入备份，可按当前图片自动重建）。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp, bottom = 24.dp),

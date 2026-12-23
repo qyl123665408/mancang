@@ -402,7 +402,8 @@ class ImageStore(private val context: Context) {
 
     fun stats(): StorageStats = StorageStats(
         pagesBytes = libraryDir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L,
-        thumbsBytes = thumbDir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L,
+        thumbsBytes = (thumbDir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L) +
+            (File(thumbDir, "chapter_auto").listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L),
         coversBytes = coverDir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L,
         usableBytes = context.filesDir.usableSpace,
     )
