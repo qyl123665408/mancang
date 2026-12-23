@@ -602,7 +602,12 @@ $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools
 
 ## v3.5.0 发布核对（2026-12-23）
 
-- 待推送后回填：源码提交 SHA、Release id、APK / SHA256SUMS 附件 id 与大小哈希、Pages 运行与线上 `version.json` 字段。
+- **源码推送**：`main` 提交 `cdee6011a838f648aed44bb01b82945c5472746c`（Git Data API 共 146 个 blob：28 个上传、118 个复用；远端树 183 条 / 146 个 blob，大小 / 存在性 0 mismatch，无多余远端文件）包含 v3.5.0 源码、测试、全部文档（含新增 V3 对接说明）、`release/mancang-v3.5.0.apk`、11 行 `release/SHA256SUMS.txt` 与 Pages 静态页；提交页 <https://github.com/qyl123665408/mancang/commit/cdee6011a838f648aed44bb01b82945c5472746c>。
+- **GitHub Release**：Release id `494212055`，tag `v3.5.0`，标题「漫藏 v3.5.0 · 可调播放速度与外部 ZIP 一键定位导入 V3」，`draft=false` / `prerelease=false`，`created_at=2026-12-23T07:56:16Z` / `published_at=2026-12-23T07:57:31Z`，目标提交 `cdee6011a838f648aed44bb01b82945c5472746c`，<https://github.com/qyl123665408/mancang/releases/tag/v3.5.0>；`/releases/latest` 已指向 v3.5.0（此前为 v3.4.0 id `494145261`）。
+- **Release 附件**：`mancang-v3.5.0.apk`（asset id `926628509`，30,154,194 字节，digest `sha256:de9c399a6cc3dbb0d164b1f58123e6e14dc964031895a2a0f9b8b7d1b106b1f5`）、`SHA256SUMS.txt`（asset id `926630323`，946 字节，11 行，SHA-256 `c7989a9dbff12be1879d5aac71f8ac5c929ca1dde21855cefbb3a357c75633fd`）；APK 直链 `https://github.com/qyl123665408/mancang/releases/download/v3.5.0/mancang-v3.5.0.apk` 实际回下载大小 30,154,194 字节、SHA-256 与本地一致；`SHA256SUMS.txt` 回下载大小 946 字节、SHA-256 与本地一致。
+- **GitHub Pages**：Release 发布的自动运行 `51281192177` 失败（`release: published` 触发于 30 MB APK 上传完成前，下载附件竞态，与 v3.4.0 相同）；附件上传完成后手动 `workflow_dispatch` 运行 `51281354269` 成功（build job `158409579140`、deploy job `158409920219` 均 success）；线上 `https://qyl123665408.github.io/mancang/version.json` 已是 `schemaVersion=1 / packageName=com.mancang.shelf / channel=stable / versionName=3.5.0 / versionCode=11 / tag=v3.5.0 / publishedAt=2026-12-23T07:57:31Z`（HTTP 200、`application/json; charset=utf-8`、3439 字节、`Last-Modified: Wed, 23 Dec 2026 07:59:31 GMT`、`ETag: W/"6b2b7f63-d6f"`，notes 截断 2000 字符）；站点首页 `https://qyl123665408.github.io/mancang/` HTTP 200（8236 字节、`Last-Modified: Wed, 23 Dec 2026 07:59:31 GMT`、`ETag: W/"6b2b7f63-202c"`，已含 v3.5.0 条目与 V3 说明）。后续仅文档核对提交不改变 Pages 站点内容。
+- **真机在线核对说明**：v3.5.0 未在平板重走应用内「检查更新」UI 路径（更新检查代码自 v3.1.0 起未改；v3.5.0 的线上清单字段由 Pages 工作流与 `generate_version.py verify-latest` 校验通过，且 `version.json` 回读为 3.5.0 / 11）。
+- **本地文档**：[`README.md`](README.md)、[`代码说明与功能文档.md`](代码说明与功能文档.md)（第 17 章）、[`docs/漫藏一键定位导入接口V3对接说明.md`](docs/漫藏一键定位导入接口V3对接说明.md)、[`docs/漫藏批量追加章节接口V2对接说明.md`](docs/漫藏批量追加章节接口V2对接说明.md)、[`docs/漫藏V1接口对接说明.md`](docs/漫藏V1接口对接说明.md)、[`site/index.html`](site/index.html) 均为 v3.5.0 最终内容。
 
 ## v3.4.0 发布核对（2026-12-23）
 
