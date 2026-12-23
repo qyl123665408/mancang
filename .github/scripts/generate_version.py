@@ -34,7 +34,9 @@ PACKAGE_NAME = "com.mancang.shelf"
 CHANNEL_STABLE = "stable"
 PINNED_CERT_SHA256 = "603992deaa338b9583c5cfcf4481d075206601c264af8203bcd87aadcd6ff90b"
 STRICT_VERSION = re.compile(r"^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$")
-STRICT_TAG = re.compile(r"^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$")
+# 正式 Release 标签支持 X.Y.Z；也兼容用户要求的两段小版本 X.Y（如 v3.51），
+# 此时 APK 附件名按原标签（mancang-v3.51.apk），version.json 规范化为 X.Y.0 以兼容应用内严格三段版本解析。
+STRICT_TAG = re.compile(r"^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:\.(0|[1-9][0-9]{0,8}))?$")
 SHA_LINE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$")
 
 ATTR_VERSION_CODE = 0x0101021B
@@ -287,12 +289,22 @@ def load_latest_release(repo: str, token: str | None) -> dict:
     return data
 
 
+def normalized_version_name(tag: str) -> str:
+    """把合法 Release 标签规范化为严格 X.Y.Z：两段 vX.Y 规范化为 X.Y.0。"""
+    raw = tag[1:]
+    return raw if STRICT_VERSION.fullmatch(raw) else f"{raw}.0"
+
+
+def normalized_tag(tag: str) -> str:
+    return f"v{normalized_version_name(tag)}"
+
+
 def validate_release_meta(rel: dict) -> tuple[str, str, str]:
     if rel.get("draft") or rel.get("prerelease"):
         raise ValueError("latest Release 不是正式发布（draft/prerelease）")
     tag = str(rel.get("tag_name") or "").strip()
     if not STRICT_TAG.fullmatch(tag):
-        raise ValueError(f"最新 Release 标签不是 vX.Y.Z 稳定版本：{tag!r}")
+        raise ValueError(f"最新 Release 标签不是 vX.Y.Z 或 vX.Y 稳定版本：{tag!r}")
     published = normalize_utc_iso(str(rel.get("published_at") or ""))
     notes = sanitize_notes(str(rel.get("body") or ""))
     return tag, published, notes
@@ -319,11 +331,11 @@ def cmd_verify_latest(args: argparse.Namespace) -> int:
         latest_tag, _, _ = validate_release_meta(rel)
         manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
         expected_tag = str(manifest.get("tag") or "")
-        if not STRICT_TAG.fullmatch(expected_tag):
+        if not expected_tag.startswith("v") or not STRICT_VERSION.fullmatch(expected_tag[1:]):
             raise ValueError("待部署 version.json 的 tag 非法")
     except Exception as exc:  # noqa: BLE001
         fail(str(exc))
-    same = latest_tag == expected_tag
+    same = normalized_tag(latest_tag) == expected_tag
     print("true" if same else "false")
     if not same:
         print(
@@ -356,14 +368,14 @@ def cmd_build(args: argparse.Namespace) -> int:
             published_raw = args.published_at
             notes_raw = args.notes or ""
 
-        version_name = tag[1:]
-        if not STRICT_VERSION.fullmatch(version_name):
-            raise ValueError("versionName 不是严格 X.Y.Z")
+        raw_version_name = tag[1:]
+        version_name = normalized_version_name(tag)
         # 解析 APK 并校验
         apk_path = Path(args.apk)
         if not apk_path.is_file():
             raise ValueError(f"APK 不存在：{apk_path}")
-        expected_apk_name = f"mancang-v{version_name}.apk"
+        # 附件名跟随原始 Release 标签（如 v3.51 -> mancang-v3.51.apk）
+        expected_apk_name = f"mancang-v{raw_version_name}.apk"
         if apk_path.name != expected_apk_name:
             raise ValueError(f"附件名必须为 {expected_apk_name}，实际为 {apk_path.name}")
         if release_meta is not None:
@@ -393,7 +405,7 @@ def cmd_build(args: argparse.Namespace) -> int:
             raise ValueError(f"解析 APK AndroidManifest.xml 失败：{exc}") from exc
         if manifest_info["packageName"] != PACKAGE_NAME:
             raise ValueError(f"APK 包名不匹配：{manifest_info['packageName']}")
-        if manifest_info["versionName"] != version_name:
+        if manifest_info["versionName"] != raw_version_name:
             raise ValueError(
                 f"APK versionName {manifest_info['versionName']} 与发布标签 {tag} 不一致"
             )
@@ -409,7 +421,7 @@ def cmd_build(args: argparse.Namespace) -> int:
             "channel": CHANNEL_STABLE,
             "versionName": version_name,
             "versionCode": version_code,
-            "tag": tag,
+            "tag": normalized_tag(tag),
             "publishedAt": published_at,
             "notes": notes,
         }
