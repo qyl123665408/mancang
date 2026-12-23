@@ -10,7 +10,9 @@ import android.net.Uri
  *  - 目标组件：com.mancang.shelf.ExternalOneClickImportActivity（显式 ComponentName 或按 action + package）
  *  - 只接收 ClipData 中的 1..MAX_ARCHIVES 个 content:// 压缩包（ZIP / CBZ），不接受 Intent.data / type、
  *    file://、网页链接或本应用私有目录；
- *  - BOOK_TITLE 必填，作为目标已有作品的搜索词；书库为空失败；完全同名且唯一时自动选中，否则由用户在已有作品中点选；
+ *  - SELECT_BOOK 可选 Boolean（与 V2 同名字段、同含义）：true 时不接受 BOOK_TITLE，直接进入漫藏内的选择页；
+ *    不传 SELECT_BOOK 且 BOOK_TITLE 为空时也进入选择页；false 时 BOOK_TITLE 必填；
+ *  - BOOK_TITLE 作为目标已有作品的搜索词（去控制字符、截 200 字符）；唯一完全同名时自动选中，否则由用户在已有作品中点选；
  *  - 不接收 BOOK_ID / CHAPTER_TITLES / CHAPTER_NUMBERS 等越权字段：章节名与插入位置只由应用内一键定位规则
  *    （按压缩包文件名话号找空位，冲突不覆盖、不顺延）计算，且必须经用户在预览页确认后才会写入书库；
  *  - 回执字段与 V2 相同（复用 BatchAppendResult）：STATUS / CHAPTER_COUNT / IMAGE_COUNT / SKIPPED_CHAPTERS /
@@ -23,6 +25,7 @@ object ExternalOneClickImportContract {
     const val MAX_ARCHIVES = ExternalBatchAppendContract.MAX_ARCHIVES
 
     const val EXTRA_BOOK_TITLE = ExternalImportContract.EXTRA_BOOK_TITLE
+    const val EXTRA_SELECT_BOOK = ExternalImportContract.PREFIX + "SELECT_BOOK"
     const val EXTRA_REQUEST_ID = ExternalImportContract.EXTRA_REQUEST_ID
     const val EXTRA_CHAPTER_COUNT = ExternalBatchAppendContract.EXTRA_CHAPTER_COUNT
     const val EXTRA_SKIPPED_CHAPTERS = ExternalBatchAppendContract.EXTRA_SKIPPED_CHAPTERS
@@ -30,9 +33,11 @@ object ExternalOneClickImportContract {
 
     data class OneClickRequest(
         val uris: List<Uri>,
-        /** 必填：目标已有作品的标题 / 搜索词（已清洗，最多 200 字符） */
+        /** 目标已有作品的标题 / 搜索词（已清洗，最多 200 字符）；选择模式下为空字符串 */
         val bookTitle: String,
         val requestId: String?,
+        /** true 时跳过同名自动匹配，直接进入空搜索的全部已有作品选书页（无书名且未传 SELECT_BOOK 也归入选择模式） */
+        val selectBookMode: Boolean = false,
     )
 
     data class ParseResult(
@@ -94,13 +99,17 @@ object ExternalOneClickImportContract {
             ExternalImportContract.validateContentUri(context, uri)?.let { return bad("第 ${i + 1} 个文件：$it") }
             uris.add(uri)
         }
-        val bookTitle = sanitizeBookTitle(intent.getStringExtra(EXTRA_BOOK_TITLE))
-            ?: return bad("一键定位导入接口 V3 需要提供 BOOK_TITLE 作为目标作品搜索词（只能定位导入到已有作品，不会新建作品）")
+        val hasSelectBook = intent.hasExtra(EXTRA_SELECT_BOOK)
+        val selectBookRaw = if (hasSelectBook) intent.extras?.get(EXTRA_SELECT_BOOK) else null
+        val rawBookTitle = if (intent.hasExtra(EXTRA_BOOK_TITLE)) intent.extras?.get(EXTRA_BOOK_TITLE) else null
+        val targetDecision = ExternalTargetSelectionRule.resolve(hasSelectBook, selectBookRaw, rawBookTitle)
+        if (targetDecision.error != null) return bad(targetDecision.error)
         return ParseResult(
             request = OneClickRequest(
                 uris = uris,
-                bookTitle = bookTitle,
+                bookTitle = targetDecision.bookTitle,
                 requestId = requestId,
+                selectBookMode = targetDecision.mode == ExternalTargetSelectionMode.PICK_ONLY,
             ),
         )
     }

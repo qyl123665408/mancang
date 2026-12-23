@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -29,6 +30,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -37,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mancang.shelf.data.ExternalBatchAppendContract
+import com.mancang.shelf.data.ExternalTargetRef
 import com.mancang.shelf.data.LibraryRepository
 
 /**
@@ -57,9 +60,32 @@ fun ExternalBatchAppendScreen(
     val stage = coord.stage
     LaunchedEffect(stage) {
         if (stage is ExternalBatchAppendViewModel.Stage.Starting && request != null && coord.finishResult == null) {
+            // 首次进入或从预览更换目标后都走同一入口：ImportViewModel 会先清理旧预览/扫描临时文件再按原请求重扫。
             importVm.scanAppendZipsWithTitles(stage.comicId, request.uris, request.chapterTitles, request.chapterNumbers)
             coord.markRunning()
         }
+    }
+    coord.retargetFetchError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { coord.dismissRetargetFetchError() },
+            title = { Text("无法打开作品列表") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { coord.dismissRetargetFetchError() }) { Text("知道了") } },
+        )
+    }
+    coord.pendingRetarget?.let { confirm ->
+        AlertDialog(
+            onDismissRequest = { coord.dismissRetargetConfirm() },
+            title = { Text("更换目标作品？") },
+            text = {
+                Text(
+                    "更换目标会按新作品重新扫描和查重，当前预览中未提交的调整会失效；不会写入任何图片或章节。\n\n" +
+                        "当前目标：《${confirm.current.title}》\n新目标：《${confirm.target.title}》",
+                )
+            },
+            confirmButton = { TextButton(onClick = { coord.confirmRetarget() }) { Text("确认更换") } },
+            dismissButton = { TextButton(onClick = { coord.dismissRetargetConfirm() }) { Text("取消") } },
+        )
     }
     when (stage) {
         ExternalBatchAppendViewModel.Stage.Gate -> BatchGateBody(
@@ -79,14 +105,14 @@ fun ExternalBatchAppendScreen(
             onQueryChange = { coord.updateQuery(it) },
             filteredCards = coord.filteredCards(),
             onPick = { coord.selectComic(it) },
-            onCancel = { coord.cancelTarget() },
+            onBack = { coord.backFromTarget() },
         )
         is ExternalBatchAppendViewModel.Stage.Starting -> BatchLoadingBody(
             title = "批量追加章节",
             message = "正在准备扫描《${stage.title}》的新章节…",
             onCancel = { coord.cancelTarget() },
         )
-        ExternalBatchAppendViewModel.Stage.Running -> ImportPreviewScreen(
+        is ExternalBatchAppendViewModel.Stage.Running -> ImportPreviewScreen(
             vm = importVm,
             repo = repo,
             onBack = onPreviewBack,
@@ -94,6 +120,7 @@ fun ExternalBatchAppendScreen(
             onOpenRestore = {},
             title = "批量追加章节",
             externalMode = true,
+            onChangeTarget = { coord.beginRetarget() },
         )
     }
 }
@@ -128,7 +155,11 @@ private fun BatchGateBody(
             Spacer(Modifier.height(10.dp))
             if (request != null) {
                 Text(
-                    "收到 ${request.uris.size} 个压缩包 · 目标搜索词：《${request.bookTitle}》",
+                    if (request.selectBookMode) {
+                        "收到 ${request.uris.size} 个压缩包 · 下一步由你在漫藏内选择目标作品"
+                    } else {
+                        "收到 ${request.uris.size} 个压缩包 · 目标搜索词：《${request.bookTitle}》"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -181,15 +212,26 @@ private fun BatchTargetBody(
     onQueryChange: (String) -> Unit,
     filteredCards: List<com.mancang.shelf.data.ComicCard>,
     onPick: (com.mancang.shelf.data.ComicCard) -> Unit,
-    onCancel: () -> Unit,
+    onBack: () -> Unit,
 ) {
-    BackHandler(onBack = onCancel)
+    val replacing: ExternalTargetRef? = stage.replacing
+    val canReturnToPreview = replacing != null && !stage.originalGone
+    BackHandler(onBack = onBack)
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("选择要追加的作品", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    Text(
+                        if (replacing != null) "更换目标作品" else "选择要追加的作品",
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = {
-                    IconButton(onClick = onCancel) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "取消") }
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, if (canReturnToPreview) "返回当前预览" else "取消")
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
@@ -213,7 +255,11 @@ private fun BatchTargetBody(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "外部软件请求追加 ${request?.uris?.size ?: 0} 个压缩包；只会追加到所选已有作品的末尾，不会新建作品。",
+                if (replacing != null) {
+                    "外部软件请求追加 ${request?.uris?.size ?: 0} 个压缩包；更换目标会按新作品重新扫描和查重，当前未提交的调整会失效，不会写入任何图片或章节。"
+                } else {
+                    "外部软件请求追加 ${request?.uris?.size ?: 0} 个压缩包；只会追加到所选已有作品的末尾，不会新建作品。"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -253,9 +299,9 @@ private fun BatchTargetBody(
                 }
             }
             OutlinedButton(
-                onClick = onCancel,
+                onClick = onBack,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            ) { Text("取消并返回来源") }
+            ) { Text(if (canReturnToPreview) "返回当前预览" else "取消并返回来源") }
         }
     }
 }

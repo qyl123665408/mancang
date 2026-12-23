@@ -3,9 +3,10 @@ package com.mancang.shelf.util
 /**
  * 3.3 批量追加时按「目标章节序号（第几话）」编排新章节的纯规则：
  *  - 未指定目标序号的新章节沿用旧行为，按预览顺序追加到作品末尾；
- *  - 指定目标序号 T 的新章节插入到第 T 话位置：原有带编号且序号 ≥ T 的章节依次顺延（只替换话名开头的数字，保留单位、补零与副标题），
- *    原目录中不编号的「序章 / 番外」等保持原名和相对位置不动；
- *  - 多个指定序号按从小到大依次插入（每插入一个，已有编号随之顺延），未指定序号的排在最后；
+ *  - [strict]=false（外部 V2 旧协议）时，指定目标序号 T 的新章节插入到第 T 话位置：原有带编号且序号 ≥ T 的章节依次顺延；
+ *  - [strict]=true（3.6 应用内批量追加）时，不修改任何已有章节的编号：目标号已存在或本批重复直接报错，阻止写入；
+ *    新章节只插入空位，已有无编号章节仍保持原名与相对位置；
+ *  - 多个指定序号按从小到大依次插入，未指定序号的排在最后；
  *  - 目标作品的已有章节全部没有编号时，第 T 话位置按目录下标 T-1 计算（超过末尾则追加到末尾）；
  *  - 最终目录中章节序号必须唯一，新章节标题开头的编号必须与它指定/采用的序号一致。
  * 只做纯计算，不读写数据库；预览校验与提交事务使用同一份规则，避免两边结果不一致。
@@ -86,7 +87,9 @@ object BatchPlacement {
         val isExisting: Boolean get() = existingId != null
     }
 
-    fun plan(existing: List<Existing>, incoming: List<Incoming>): Plan {
+    fun plan(existing: List<Existing>, incoming: List<Incoming>, strict: Boolean = false): Plan {
+        if (strict) return planStrict(existing, incoming)
+
         val errors = ArrayList<String>()
         val nodes = ArrayList<Node>()
         existing.forEach { e ->
@@ -192,6 +195,114 @@ object BatchPlacement {
         return Plan(
             finalOrder = finalOrder,
             existingRenumbers = renumbers,
+            newPlacements = placements,
+            errors = errors.distinct(),
+        )
+    }
+
+    /**
+     * 应用内批量追加的严格模式：
+     *  - 不自动增加 / 修改已有章节号，也不覆盖已有章节；
+     *  - 目标号已被有效章节占用，或本批多个新章节用了同一个目标号，直接报错；
+     *  - 有编号的目标书按空位插入；没有编号的目标书仍保留旧的手动下标规则（T-1），但同样不改旧章节；
+     *  - 未指定位置的按传入顺序追加到末尾。
+     */
+    private fun planStrict(existing: List<Existing>, incoming: List<Incoming>): Plan {
+        val errors = ArrayList<String>()
+        val nodes = ArrayList<Node>()
+        existing.forEach { e ->
+            val n = ChapterNumbering.numberOrNull(e.title)
+            nodes.add(Node(e.id, null, e.title, e.title, n, n))
+        }
+        val existingNumbers = existing.map { ChapterNumbering.numberOrNull(it.title) }
+        val hasNumberedExisting = existingNumbers.any { it != null }
+        val invalidKeys = HashSet<Int>()
+
+        val targets = incoming.filter { it.targetNumber != null }
+        targets.groupBy { it.targetNumber!! }.filter { it.value.size > 1 }.toSortedMap().forEach { (num, group) ->
+            val names = group.joinToString("、") { "「${it.title.trim().ifBlank { "未命名章节" }}」" }
+            errors.add("多个新章节都指定了第${num}话位置（$names），请为每一话设置不同的章节序号")
+            group.forEach { invalidKeys.add(it.key) }
+        }
+
+        for (inc in targets) {
+            val t = inc.targetNumber!!
+            val label = inc.title.trim().ifBlank { "未命名章节" }
+            if (t <= 0L || t > 999_999L) {
+                errors.add("「$label」的目标章节序号必须是 1～999999 的整数")
+                invalidKeys.add(inc.key)
+                continue
+            }
+            val parsed = ChapterNumbering.parseTitle(inc.title.trim())
+            if (parsed?.number != t) {
+                errors.add("「$label」的话名编号与指定位置 第${t}话 不一致，请重新设置位置或修改话名")
+                invalidKeys.add(inc.key)
+            }
+            val existingIndex = existingNumbers.indexOf(t)
+            if (existingIndex >= 0) {
+                errors.add(
+                    "第${t}话位置已存在：已有章节「${existing[existingIndex].title}」。不会自动调整已有章节编号，请修改本次位置或先调整已有章节",
+                )
+                invalidKeys.add(inc.key)
+            }
+        }
+
+        val validTargets = targets.filter { it.key !in invalidKeys }.sortedBy { it.targetNumber }
+        for (inc in validTargets) {
+            val t = inc.targetNumber!!
+            val node = Node(null, inc.key, inc.title, inc.title, t, t)
+            if (hasNumberedExisting) {
+                val at = nodes.indexOfFirst { n ->
+                    n.isExisting && (n.currentNumber?.let { it > t } == true)
+                }
+                if (at >= 0) nodes.add(at, node) else nodes.add(node)
+            } else {
+                val rawIndex = if (t <= 1L) 0L else t - 1L
+                nodes.add(rawIndex.coerceIn(0L, nodes.size.toLong()).toInt(), node)
+            }
+        }
+        // 未指定位置的按传入顺序追加到末尾
+        for (inc in incoming.filter { it.targetNumber == null }) {
+            val p = ChapterNumbering.numberOrNull(inc.title.trim())
+            nodes.add(Node(null, inc.key, inc.title, inc.title, p, p))
+        }
+
+        // 最终目录序号必须唯一；已有旧数据中的重复号也会被指出，避免继续扩大冲突
+        val numberGroups = nodes.filter { it.currentNumber != null }.groupBy { it.currentNumber!! }
+        for ((num, group) in numberGroups.filter { it.value.size > 1 }.toSortedMap()) {
+            val names = group.joinToString("」「") { it.currentTitle.trim().ifBlank { "未命名章节" } }
+            errors.add("最终目录中第${num}话重复：「${names}」，请调整插入位置或修改话名")
+        }
+        val dupUnnumbered = nodes.filter { it.currentNumber == null }
+            .map { it.currentTitle.trim() }.filter { it.isNotEmpty() }
+            .groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+        for (name in dupUnnumbered) {
+            errors.add("最终目录中存在同名未编号章节「$name」，请修改话名或取消勾选")
+        }
+
+        val finalOrder = nodes.map { n ->
+            FinalEntry(
+                existingId = n.existingId,
+                newKey = n.newKey,
+                title = n.currentTitle,
+                number = n.currentNumber,
+            )
+        }
+        val finalIndexByNewKey = HashMap<Int, Int>()
+        nodes.forEachIndexed { index, n -> if (n.newKey != null) finalIndexByNewKey[n.newKey] = index }
+        val placements = incoming.map { inc ->
+            val node = nodes.firstOrNull { it.newKey == inc.key }
+            NewPlacement(
+                key = inc.key,
+                title = node?.currentTitle ?: inc.title,
+                targetNumber = inc.targetNumber,
+                finalNumber = node?.currentNumber,
+                finalIndex = finalIndexByNewKey[inc.key] ?: -1,
+            )
+        }
+        return Plan(
+            finalOrder = finalOrder,
+            existingRenumbers = emptyList(),
             newPlacements = placements,
             errors = errors.distinct(),
         )

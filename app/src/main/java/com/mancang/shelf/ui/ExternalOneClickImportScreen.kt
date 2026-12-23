@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -29,6 +30,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -38,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mancang.shelf.data.ComicCard
 import com.mancang.shelf.data.ExternalOneClickImportContract
+import com.mancang.shelf.data.ExternalTargetRef
 import com.mancang.shelf.data.ImageStore
 import com.mancang.shelf.data.LibraryRepository
 
@@ -60,9 +63,32 @@ fun ExternalOneClickImportScreen(
     val stage = coord.stage
     LaunchedEffect(stage) {
         if (stage is ExternalOneClickImportViewModel.Stage.Starting && request != null && coord.finishResult == null) {
+            // 首次进入或从预览更换目标后都走同一入口：OneClickImportViewModel 会先清理旧预览/扫描临时文件再按原请求重扫。
             oneClickVm.scanFor(stage.comicId, request.uris)
             coord.markRunning()
         }
+    }
+    coord.retargetFetchError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { coord.dismissRetargetFetchError() },
+            title = { Text("无法打开作品列表") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { coord.dismissRetargetFetchError() }) { Text("知道了") } },
+        )
+    }
+    coord.pendingRetarget?.let { confirm ->
+        AlertDialog(
+            onDismissRequest = { coord.dismissRetargetConfirm() },
+            title = { Text("更换目标作品？") },
+            text = {
+                Text(
+                    "更换目标会按新作品重新扫描和查重，当前预览中未提交的调整会失效；不会写入任何图片或章节。\n\n" +
+                        "当前目标：《${confirm.current.title}》\n新目标：《${confirm.target.title}》",
+                )
+            },
+            confirmButton = { TextButton(onClick = { coord.confirmRetarget() }) { Text("确认更换") } },
+            dismissButton = { TextButton(onClick = { coord.dismissRetargetConfirm() }) { Text("取消") } },
+        )
     }
     when (stage) {
         ExternalOneClickImportViewModel.Stage.Gate -> OneClickGateBody(
@@ -82,14 +108,14 @@ fun ExternalOneClickImportScreen(
             onQueryChange = { coord.updateQuery(it) },
             filteredCards = coord.filteredCards(),
             onPick = { coord.selectComic(it) },
-            onCancel = { coord.cancelTarget() },
+            onBack = { coord.backFromTarget() },
         )
         is ExternalOneClickImportViewModel.Stage.Starting -> OneClickLoadingBody(
             title = "一键定位导入",
             message = "正在扫描并识别《${stage.title}》的压缩包话号…",
             onCancel = { coord.cancelTarget() },
         )
-        ExternalOneClickImportViewModel.Stage.Running -> OneClickImportScreen(
+        is ExternalOneClickImportViewModel.Stage.Running -> OneClickImportScreen(
             vm = oneClickVm,
             repo = repo,
             imageStore = imageStore,
@@ -98,6 +124,7 @@ fun ExternalOneClickImportScreen(
             onReselect = {},
             onUseBatchAppend = { _, _ -> },
             externalMode = true,
+            onChangeTarget = { coord.beginRetarget() },
         )
     }
 }
@@ -132,7 +159,11 @@ private fun OneClickGateBody(
             Spacer(Modifier.height(10.dp))
             if (request != null) {
                 Text(
-                    "收到 ${request.uris.size} 个压缩包 · 目标搜索词：《${request.bookTitle}》",
+                    if (request.selectBookMode) {
+                        "收到 ${request.uris.size} 个压缩包 · 下一步由你在漫藏内选择目标作品"
+                    } else {
+                        "收到 ${request.uris.size} 个压缩包 · 目标搜索词：《${request.bookTitle}》"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -185,15 +216,26 @@ private fun OneClickTargetBody(
     onQueryChange: (String) -> Unit,
     filteredCards: List<ComicCard>,
     onPick: (ComicCard) -> Unit,
-    onCancel: () -> Unit,
+    onBack: () -> Unit,
 ) {
-    BackHandler(onBack = onCancel)
+    val replacing: ExternalTargetRef? = stage.replacing
+    val canReturnToPreview = replacing != null && !stage.originalGone
+    BackHandler(onBack = onBack)
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("选择一键定位的作品", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    Text(
+                        if (replacing != null) "更换目标作品" else "选择一键定位的作品",
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = {
-                    IconButton(onClick = onCancel) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "取消") }
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, if (canReturnToPreview) "返回当前预览" else "取消")
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
@@ -217,7 +259,11 @@ private fun OneClickTargetBody(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "外部软件请求一键定位导入 ${request?.uris?.size ?: 0} 个压缩包；只会按包名话号在所选已有作品中找空位，不覆盖已有章节、不顺延已有章节，也不会新建作品。",
+                if (replacing != null) {
+                    "外部软件请求一键定位导入 ${request?.uris?.size ?: 0} 个压缩包；更换目标会按新作品重新扫描和查重，当前未提交的调整会失效，不会写入任何图片或章节。"
+                } else {
+                    "外部软件请求一键定位导入 ${request?.uris?.size ?: 0} 个压缩包；只会按包名话号在所选已有作品中找空位，不覆盖已有章节、不顺延已有章节，也不会新建作品。"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -257,9 +303,9 @@ private fun OneClickTargetBody(
                 }
             }
             OutlinedButton(
-                onClick = onCancel,
+                onClick = onBack,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            ) { Text("取消并返回来源") }
+            ) { Text(if (canReturnToPreview) "返回当前预览" else "取消并返回来源") }
         }
     }
 }

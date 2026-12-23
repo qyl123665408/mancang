@@ -97,6 +97,8 @@ fun ImportPreviewScreen(
     onOpenRestore: () -> Unit,
     title: String = "批量导入",
     externalMode: Boolean = false,
+    /** 3.51：仅外部 V2/V3 预览页提供“更换目标作品”入口；扫描/暂存/提交/完成阶段不显示。 */
+    onChangeTarget: (() -> Unit)? = null,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val stage = vm.stage
@@ -141,13 +143,16 @@ fun ImportPreviewScreen(
                     Spacer(Modifier.height(14.dp))
                     Text(stage.sourceLabel, style = MaterialTheme.typography.bodyMedium)
                 }
-                is ImportViewModel.Stage.Preview -> PreviewBody(stage.scan, vm, repo, onOpenRestore, onBack, externalMode)
+                is ImportViewModel.Stage.Preview -> PreviewBody(
+                    stage.scan, vm, repo, onOpenRestore, onBack, externalMode,
+                    onChangeTarget = onChangeTarget,
+                )
                 is ImportViewModel.Stage.Working -> WorkingBody(
                     stage,
                     onPause = if (externalMode) null else ({ vm.cancelWork(keepJob = true) }),
                     externalMode = externalMode,
                 )
-                is ImportViewModel.Stage.Failed -> FailedBody(stage, vm, onBack, externalMode)
+                is ImportViewModel.Stage.Failed -> FailedBody(stage, vm, onBack, externalMode, onChangeTarget = onChangeTarget)
                 is ImportViewModel.Stage.Done -> DoneBody(stage, onBack = onBack, onOpenComic = {
                     vm.resetToIdle()
                     onOpenComic(it)
@@ -193,7 +198,13 @@ private fun WorkingBody(stage: ImportViewModel.Stage.Working, onPause: (() -> Un
 }
 
 @Composable
-private fun FailedBody(stage: ImportViewModel.Stage.Failed, vm: ImportViewModel, onBack: () -> Unit, externalMode: Boolean = false) {
+private fun FailedBody(
+    stage: ImportViewModel.Stage.Failed,
+    vm: ImportViewModel,
+    onBack: () -> Unit,
+    externalMode: Boolean = false,
+    onChangeTarget: (() -> Unit)? = null,
+) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(if (externalMode) "追加未完成" else "导入未完成", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
         Spacer(Modifier.height(10.dp))
@@ -224,6 +235,10 @@ private fun FailedBody(stage: ImportViewModel.Stage.Failed, vm: ImportViewModel,
                 }
             }
         } else {
+            if (externalMode && onChangeTarget != null) {
+                OutlinedButton(onClick = onChangeTarget) { Text("重新选择目标") }
+                Spacer(Modifier.height(8.dp))
+            }
             Button(onClick = { vm.resetToIdle(); onBack() }) { Text(if (externalMode) "返回来源" else "返回重新选择") }
         }
     }
@@ -278,6 +293,7 @@ private fun PreviewBody(
     onOpenRestore: () -> Unit,
     onBack: () -> Unit,
     externalMode: Boolean = false,
+    onChangeTarget: (() -> Unit)? = null,
 ) {
     // 致命错误：只显示原因与返回 / 重新选择
     if (scan.fatal != null) {
@@ -293,6 +309,10 @@ private fun PreviewBody(
                 scan.issues.take(12).forEach { Text("· $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             Spacer(Modifier.height(20.dp))
+            if (externalMode && onChangeTarget != null) {
+                OutlinedButton(onClick = onChangeTarget) { Text("重新选择目标") }
+                Spacer(Modifier.height(8.dp))
+            }
             Button(onClick = { vm.leavePreview(); onBack() }) { Text(if (externalMode) "返回来源" else "重新选择") }
         }
         return
@@ -331,7 +351,8 @@ private fun PreviewBody(
     var expanded by remember { mutableStateOf<Int?>(null) }
     var placementDialog by remember { mutableStateOf<Int?>(null) }
     val placementPlan = if (e.isAppend) vm.placementPlan(e) else null
-    val targetedCount = placementPlan?.newPlacements?.count { it.targetNumber != null } ?: 0
+    val targetedCount = e.includedChapters.count { it.targetNumber != null }
+    val autoTargetedCount = e.includedChapters.count { it.targetNumber != null && it.targetFromArchiveName }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -342,11 +363,17 @@ private fun PreviewBody(
             item(key = "summary") {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                        Text(
-                            if (e.isAppend) "追加章节到《${e.targetTitle}》" else "新建漫画",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (e.isAppend) "追加章节到《${e.targetTitle}》" else "新建漫画",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (externalMode && onChangeTarget != null) {
+                                TextButton(onClick = onChangeTarget) { Text("更换目标作品", maxLines = 1) }
+                            }
+                        }
                         Text(
                             "来源：${if (scan.kind == ImportKind.ZIP) "压缩包" else "文件夹"}「${scan.sourceName}」 · 识别 ${e.chapters.size} 话（已勾选 ${e.includedChapters.size} 话）",
                             style = MaterialTheme.typography.labelSmall,
@@ -354,8 +381,18 @@ private fun PreviewBody(
                         )
                         if (e.isAppend) {
                             Text(
-                                if (targetedCount > 0) "已为 $targetedCount 话设置插入位置：原有带编号章节按下方预览顺延，确认后生效；原书架关系保持不变。"
-                                else "可逐话点「设置第几话」指定插入位置；未设置的仍追加到作品末尾，原书架关系保持不变。",
+                                when {
+                                    e.placementStrict && autoTargetedCount > 0 ->
+                                        "已根据压缩包文件名识别 $autoTargetedCount 话并安排位置，可逐话修改；已有章节序号不会自动改变，重复话号会阻止导入。"
+                                    e.placementStrict && targetedCount > 0 ->
+                                        "已为 $targetedCount 话设置插入位置，可逐话修改；已有章节序号不会自动改变，重复话号会阻止导入。"
+                                    e.placementStrict ->
+                                        "可逐话点「设置第几话」指定插入位置；已有章节序号不会自动改变，重复话号会阻止导入。未设置的仍追加到末尾。"
+                                    targetedCount > 0 ->
+                                        "已为 $targetedCount 话设置插入位置：原有带编号章节按下方预览顺延，确认后生效；原书架关系保持不变。"
+                                    else ->
+                                        "可逐话点「设置第几话」指定插入位置；未设置的仍追加到作品末尾，原书架关系保持不变。"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -474,7 +511,16 @@ private fun PreviewBody(
             item(key = "chapters-title") {
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("章节（${e.includedChapters.size} / ${e.chapters.size} 已勾选）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Text(if (e.isAppend) "可逐话设置第几话位置" else "顺序即导入后的章节顺序", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        when {
+                            e.isAppend && e.placementStrict && autoTargetedCount > 0 -> "已按文件名识别位置，可逐话修改"
+                            e.isAppend && e.placementStrict -> "可逐话设置位置"
+                            e.isAppend -> "可逐话设置第几话位置"
+                            else -> "顺序即导入后的章节顺序"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             itemsIndexed(e.chapters, key = { i, c -> "ch-$i-${c.sourceIndex}" }) { index, c ->
@@ -482,6 +528,8 @@ private fun PreviewBody(
                     index = index,
                     c = c,
                     isAppend = e.isAppend,
+                    strictPlacement = e.placementStrict,
+                    targetConflict = if (e.isAppend) vm.targetConflictMessage(e, index, c.targetNumber) else null,
                     expanded = expanded == index,
                     onToggleExpand = { expanded = if (expanded == index) null else index },
                     onEditPlacement = { placementDialog = index },
@@ -496,24 +544,38 @@ private fun PreviewBody(
                     ) {
                         Column(Modifier.fillMaxWidth().padding(12.dp)) {
                             Text("插入位置结果预览", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                            placementPlan.newPlacements.filter { it.targetNumber != null }.forEach { p ->
+                            placementPlan.newPlacements
+                                .filter { it.targetNumber != null }
+                                .forEach { p ->
+                                    Text(
+                                        if (p.finalIndex >= 0) {
+                                            "· 新「${p.title.ifBlank { "未命名章节" }}」→ 第${p.targetNumber}话（确认后位于目录第 ${p.finalIndex + 1} 位）"
+                                        } else {
+                                            "· 新「${p.title.ifBlank { "未命名章节" }}」→ 第${p.targetNumber}话（位置冲突，修正后才能导入）"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (p.finalIndex >= 0) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            if (e.placementStrict) {
                                 Text(
-                                    "· 新「${p.title.ifBlank { "未命名章节" }}」→ 第${p.targetNumber}话（确认后位于目录第 ${p.finalIndex + 1} 位）",
+                                    "· 已有章节序号保持不变；不会自动顺延或覆盖已有章节。",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 )
-                            }
-                            val shifts = placementPlan.existingRenumbers
-                            if (shifts.isEmpty()) {
-                                Text("· 已有章节序号无需调整", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                             } else {
-                                Text("· 已有章节顺延（${shifts.size} 话）：", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                                val shown = shifts.take(8).joinToString("；") { "「${it.oldTitle}」→「${it.newTitle}」" }
-                                Text(
-                                    "  $shown" + if (shifts.size > 8) " 等共 ${shifts.size} 话" else "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                )
+                                val shifts = placementPlan.existingRenumbers
+                                if (shifts.isEmpty()) {
+                                    Text("· 已有章节序号无需调整", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                } else {
+                                    Text("· 已有章节顺延（${shifts.size} 话）：", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                    val shown = shifts.take(8).joinToString("；") { "「${it.oldTitle}」→「${it.newTitle}」" }
+                                    Text(
+                                        "  $shown" + if (shifts.size > 8) " 等共 ${shifts.size} 话" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
                             }
                         }
                     }
@@ -590,6 +652,8 @@ private fun PreviewBody(
             PlacementDialog(
                 chapter = chapter,
                 targetTitle = e.targetTitle,
+                strictPlacement = e.placementStrict,
+                validateTarget = { proposed -> vm.targetConflictMessage(e, dlgIndex, proposed) },
                 onDismiss = { placementDialog = null },
                 onConfirm = { number ->
                     vm.setChapterTarget(dlgIndex, number)
@@ -604,6 +668,8 @@ private fun PreviewBody(
 private fun PlacementDialog(
     chapter: EditableChapter,
     targetTitle: String,
+    strictPlacement: Boolean,
+    validateTarget: (Long?) -> String?,
     onDismiss: () -> Unit,
     onConfirm: (Long?) -> Unit,
 ) {
@@ -611,6 +677,11 @@ private fun PlacementDialog(
         mutableStateOf(chapter.targetNumber?.toString().orEmpty())
     }
     var error by remember(chapter.sourceIndex) { mutableStateOf<String?>(null) }
+    val trimmed = input.trim()
+    val parsed = trimmed.toLongOrNull()
+    val rangeOk = parsed != null && parsed in 1L..999_999L
+    val conflict = if (!strictPlacement || trimmed.isEmpty() || !rangeOk) null else validateTarget(parsed)
+    val displayedError = error ?: conflict ?: if (trimmed.isNotEmpty() && !rangeOk) "请输入 1～999999 之间的章节序号" else null
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("设置插入位置") },
@@ -629,10 +700,16 @@ private fun PlacementDialog(
                     },
                     label = { Text("第几话（留空 = 追加到末尾）") },
                     singleLine = true,
-                    isError = error != null,
+                    isError = displayedError != null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     supportingText = {
-                        Text(error ?: if (input.isBlank()) "追加到作品末尾，不改变已有章节序号" else "原第${input}话及之后的带编号章节会依次顺延 1 话；话名开头也会改为「第${input}话」")
+                        Text(
+                            displayedError ?: when {
+                                trimmed.isEmpty() -> "追加到作品末尾，不改变已有章节序号"
+                                strictPlacement -> "不会更改任何已有章节序号；话名开头会同步改为「第${trimmed}话」"
+                                else -> "原第${trimmed}话及之后的带编号章节会依次顺延 1 话；话名开头也会改为「第${trimmed}话」"
+                            },
+                        )
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -652,6 +729,8 @@ private fun PlacementDialog(
                     val n = raw.toLongOrNull()
                     if (n == null || n <= 0L || n > 999_999L) {
                         error = "请输入 1～999999 之间的章节序号"
+                    } else if (strictPlacement && validateTarget(n) != null) {
+                        error = validateTarget(n)
                     } else {
                         onConfirm(n)
                     }
@@ -713,6 +792,8 @@ private fun ChapterEditCard(
     index: Int,
     c: EditableChapter,
     isAppend: Boolean,
+    strictPlacement: Boolean,
+    targetConflict: String?,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onEditPlacement: () -> Unit,
@@ -752,15 +833,31 @@ private fun ChapterEditCard(
                 val target = c.targetNumber
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (target == null) "插入位置：末尾追加"
-                        else "插入位置：第${target}话（确认后按指定序号插入，已有章节按预览顺延）",
+                        when {
+                            target == null -> "插入位置：末尾追加"
+                            strictPlacement && c.targetFromArchiveName -> "插入位置：第${target}话（由压缩包文件名识别，可修改）"
+                            strictPlacement -> "插入位置：第${target}话（不会改动已有章节序号）"
+                            else -> "插入位置：第${target}话（确认后按指定序号插入，已有章节按预览顺延）"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (target != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = when {
+                            targetConflict != null -> MaterialTheme.colorScheme.error
+                            target != null -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = onEditPlacement, enabled = c.included, contentPadding = PaddingValues(horizontal = 4.dp)) {
                         Text(if (target == null) "设置第几话" else "改位置", fontSize = 12.sp)
                     }
+                }
+                if (targetConflict != null) {
+                    Text(
+                        "⚠ $targetConflict",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(start = 12.dp, top = 2.dp),
+                    )
                 }
             }
             c.issues.forEach { Text("· $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 12.dp)) }

@@ -134,4 +134,94 @@ class BatchPlacementTest {
         assertTrue(plan.errors.toString(), plan.errors.isEmpty())
         assertEquals(listOf("第1话", "第3话 zip_003"), plan.finalOrder.map { it.title })
     }
+
+    @Test
+    fun strictInsertionIntoVacantPositionNeverChangesExistingNumbers() {
+        val plan = BatchPlacement.plan(
+            existing("第1话 起", "第2话 承", "第10话 后"),
+            listOf(BatchPlacement.Incoming(0, "第5话 空位", 5L)),
+            strict = true,
+        )
+        assertTrue(plan.errors.toString(), plan.errors.isEmpty())
+        assertEquals(listOf("第1话 起", "第2话 承", "第5话 空位", "第10话 后"), plan.finalOrder.map { it.title })
+        assertTrue(plan.existingRenumbers.isEmpty())
+        assertEquals(2, plan.newPlacements.single { it.key == 0 }.finalIndex)
+    }
+
+    @Test
+    fun strictExistingTargetIsRejectedInsteadOfIncrementingLaterChapters() {
+        val plan = BatchPlacement.plan(
+            existing("第1话", "第5话 原有", "第10话 后"),
+            listOf(BatchPlacement.Incoming(0, "第5话 新内容", 5L)),
+            strict = true,
+        )
+        assertTrue(plan.errors.any { it.contains("第5话位置已存在") })
+        assertEquals(listOf("第1话", "第5话 原有", "第10话 后"), plan.finalOrder.map { it.title })
+        assertTrue(plan.existingRenumbers.isEmpty())
+        assertEquals(-1, plan.newPlacements.single { it.key == 0 }.finalIndex)
+    }
+
+    @Test
+    fun strictMultipleVacantTargetsInsertInAscendingOrderWithoutRenumbering() {
+        val plan = BatchPlacement.plan(
+            existing("第1话", "第2话", "第5话", "第10话"),
+            listOf(
+                BatchPlacement.Incoming(0, "第9话", 9L),
+                BatchPlacement.Incoming(1, "第3话", 3L),
+                BatchPlacement.Incoming(2, "第7话", 7L),
+            ),
+            strict = true,
+        )
+        assertTrue(plan.errors.toString(), plan.errors.isEmpty())
+        assertEquals(
+            listOf("第1话", "第2话", "第3话", "第5话", "第7话", "第9话", "第10话"),
+            plan.finalOrder.map { it.title },
+        )
+        assertTrue(plan.existingRenumbers.isEmpty())
+        assertEquals(listOf(2, 4, 5), plan.newPlacements.sortedBy { it.targetNumber }.map { it.finalIndex })
+    }
+
+    @Test
+    fun strictDuplicateTargetsInBatchAreRejectedTogether() {
+        val plan = BatchPlacement.plan(
+            existing("第1话", "第2话"),
+            listOf(
+                BatchPlacement.Incoming(0, "第4话 A", 4L),
+                BatchPlacement.Incoming(1, "第4话 B", 4L),
+                BatchPlacement.Incoming(2, "第5话 正常", 5L),
+            ),
+            strict = true,
+        )
+        assertTrue(plan.errors.any { it.contains("多个新章节都指定了第4话位置") })
+        assertTrue(plan.existingRenumbers.isEmpty())
+        val inserted = plan.newPlacements.filter { it.finalIndex >= 0 }.map { it.key }
+        assertEquals(listOf(2), inserted)
+    }
+
+    @Test
+    fun strictWithoutNumberedExistingKeepsManualSlotBehaviorButNeverRenumbers() {
+        val plan = BatchPlacement.plan(
+            existing("A", "B", "C"),
+            listOf(BatchPlacement.Incoming(0, "第2话 新", 2L)),
+            strict = true,
+        )
+        assertTrue(plan.errors.toString(), plan.errors.isEmpty())
+        assertEquals(listOf("A", "第2话 新", "B", "C"), plan.finalOrder.map { it.title })
+        assertTrue(plan.existingRenumbers.isEmpty())
+    }
+
+    @Test
+    fun strictUntargetedExplicitNumberIsRejectedInsteadOfRenumberingExisting() {
+        val plan = BatchPlacement.plan(
+            existing("第1话", "第2话", "第3话"),
+            listOf(
+                BatchPlacement.Incoming(0, "第2话 空位", 2L),
+                BatchPlacement.Incoming(1, "第4话 末尾"),
+            ),
+            strict = true,
+        )
+        assertTrue(plan.errors.any { it.contains("第2话位置已存在") || it.contains("第2话重复") })
+        assertTrue(plan.existingRenumbers.isEmpty())
+        assertEquals(listOf("第1话", "第2话", "第3话", "第4话 末尾"), plan.finalOrder.map { it.title })
+    }
 }

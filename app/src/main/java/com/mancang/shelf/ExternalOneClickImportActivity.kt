@@ -101,9 +101,20 @@ class ExternalOneClickImportActivity : ComponentActivity() {
                     val stage = oneClickVm.stage
                     LaunchedEffect(stage) {
                         when (stage) {
-                            is OneClickStage.Done -> lastDoneResult = stage.result
-                            is OneClickStage.Failed -> lastFailedMessage = stage.message
-                            else -> {}
+                            is OneClickStage.Done -> {
+                                lastDoneResult = stage.result
+                                lastFailedMessage = null
+                            }
+                            is OneClickStage.Failed -> {
+                                lastDoneResult = null
+                                lastFailedMessage = stage.message
+                            }
+                            // 换目标后的重新扫描必须先清掉旧目标的结果/失败记录，避免返回时误回传旧结果。
+                            is OneClickStage.Scanning, is OneClickStage.Preview, is OneClickStage.Working, is OneClickStage.Idle -> {
+                                lastDoneResult = null
+                                lastFailedMessage = null
+                            }
+                            is OneClickStage.SelectComic -> {}
                         }
                     }
                     val coordResult = coord.finishResult

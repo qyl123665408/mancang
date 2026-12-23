@@ -157,9 +157,9 @@ data class ImportJob(
     val chapters: List<ImportJobChapter> = emptyList(),
     /** 追加预览阶段已判为与现有章节内容完全相同、未写入任务的章节数（用于如实汇报跳过数量） */
     val preSkippedDuplicates: Int = 0,
-    /** 3.3：使用按第几话位置插入时的目标作品目录快照；null 表示沿用旧版末尾追加 */
+    /** 使用按第几话位置插入时的目标作品目录快照；null 表示沿用旧版末尾追加 */
     val placementSnapshot: List<PlacementSnapshotEntry>? = null,
-    /** 3.4：placementStrategy="vacant" 表示 ZIP 一键定位的严格空位插入（不改已有章节号）；null=旧逻辑 */
+    /** "vacant"=ZIP 一键定位严格空位；"strict"=应用内批量追加不自动改旧章节号；null=旧逻辑（外部 V2 顺延） */
     val placementStrategy: String? = null,
     val createdAt: Long = 0L,
     val committed: Boolean = false,
@@ -172,6 +172,8 @@ data class ImportJob(
         const val KIND_FOLDER = "folder"
         const val KIND_ZIP = "zip"
         const val STRATEGY_VACANT = "vacant"
+        /** 3.6 应用内批量追加：按目标话号插入空位，不自动修改已有章节号；冲突 / 重复即阻止提交 */
+        const val STRATEGY_STRICT = "strict"
         const val CONFIDENCE_EXPLICIT = "explicit"
         const val CONFIDENCE_PURE_NUMBER = "pure_number"
     }
@@ -229,9 +231,9 @@ data class ImportPlanInput(
     val detailExt: String? = null,
     val chapters: List<ImportJobChapter> = emptyList(),
     val preSkippedDuplicates: Int = 0,
-    /** 3.3：非空表示本次使用了「指定第几话位置」插入，提交时按快照核对目录并顺延已有编号 */
+    /** 非空表示本次使用了「指定第几话位置」插入，提交时按快照核对目录；是否顺延由 placementStrategy 决定 */
     val placementSnapshot: List<PlacementSnapshotEntry>? = null,
-    /** 3.4：ImportJob.STRATEGY_VACANT 时使用严格空位插入且不改已有章节号 */
+    /** STRATEGY_VACANT=一键定位严格空位；STRATEGY_STRICT=应用内批量追加不自动改旧章节号 */
     val placementStrategy: String? = null,
 )
 
@@ -1392,7 +1394,16 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             if (dupSkipped > 0) {
                 runCatching { writeJob(job.copy(committed = true)) }
                 runCatching { dir.deleteRecursively() }
-                if (existingComic != null) notes.add(0, if (job.placementStrategy == ImportJob.STRATEGY_VACANT) "已按 ZIP 一键定位核对《${existingComic.title}》（所选章节无新增）" else "已追加到《${existingComic.title}》末尾")
+                if (existingComic != null) {
+                    notes.add(
+                        0,
+                        when (job.placementStrategy) {
+                            ImportJob.STRATEGY_VACANT -> "已按 ZIP 一键定位核对《${existingComic.title}》（所选章节无新增）"
+                            ImportJob.STRATEGY_STRICT -> "已按指定位置核对《${existingComic.title}》（所选章节无新增）"
+                            else -> "已追加到《${existingComic.title}》末尾"
+                        },
+                    )
+                }
                 notes.add("本次没有新增章节：所选章节均与现有章节重复，已全部跳过")
                 return ImportCommitResult(
                     comicId = if (job.isAppend) job.comicId else existingComicForNew.firstOrNull()?.id ?: 0L,
@@ -1411,9 +1422,10 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             return ImportCommitResult(c.id, 0, 0, skipped, failedPages, notes + "该导入任务已经提交过，无需重复导入", alreadyCommitted = true)
         }
 
-        // 4.4) 3.3：按「第几话位置」插入 —— 核对预览时的目标目录快照，规划最终顺序与已有章节顺延
+        // 4.4) 按目标话号插入 —— 应用内批量追加（strict）只找空位、绝不改已有章节号；
+        //      外部 V2（placementStrategy 为空）仍沿用旧顺延协议。一键定位（vacant）由 4.4b 单独处理。
         var placementPlan: BatchPlacement.Plan? = null
-        if (job.isAppend && job.placementSnapshot != null) {
+        if (job.isAppend && job.placementSnapshot != null && job.placementStrategy != ImportJob.STRATEGY_VACANT) {
             val fresh = chapterDao.getActive(job.comicId)
             val freshSnapshot = fresh.map { PlacementSnapshotEntry(it.id, it.title, it.sortOrder) }
             if (freshSnapshot != job.placementSnapshot) {
@@ -1424,6 +1436,7 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
                 incoming = plans.mapIndexed { planIndex, p ->
                     BatchPlacement.Incoming(planIndex, p.jobChapter.title.trim(), p.jobChapter.targetNumber)
                 },
+                strict = job.placementStrategy == ImportJob.STRATEGY_STRICT,
             )
             if (computed.errors.isNotEmpty()) throw ImportException(computed.errors.joinToString("；"))
             // 指定位置的新章节全部因重复被跳过时，按旧逻辑处理剩余未指定位置章节
@@ -1679,8 +1692,12 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
                 val shift = plan.existingRenumbers.size
                 notes.add(
                     0,
-                    if (shift > 0) "已按指定位置插入章节到《${existingComic.title}》（已有 $shift 话序号已顺延）"
-                    else "已按指定位置插入章节到《${existingComic.title}》",
+                    when {
+                        job.placementStrategy == ImportJob.STRATEGY_STRICT ->
+                            "已按指定位置插入章节到《${existingComic.title}》（已有章节序号保持不变）"
+                        shift > 0 -> "已按指定位置插入章节到《${existingComic.title}》（已有 $shift 话序号已顺延）"
+                        else -> "已按指定位置插入章节到《${existingComic.title}》"
+                    },
                 )
             } else {
                 notes.add(0, "已追加到《${existingComic.title}》末尾")

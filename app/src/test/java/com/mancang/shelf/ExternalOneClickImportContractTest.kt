@@ -15,6 +15,8 @@ class ExternalOneClickImportContractTest {
         assertEquals("com.mancang.shelf", ExternalOneClickImportContract.PACKAGE_NAME)
         assertEquals(200, ExternalOneClickImportContract.MAX_ARCHIVES)
         assertEquals("com.mancang.shelf.extra.BOOK_TITLE", ExternalOneClickImportContract.EXTRA_BOOK_TITLE)
+        assertEquals("com.mancang.shelf.extra.SELECT_BOOK", ExternalOneClickImportContract.EXTRA_SELECT_BOOK)
+        assertEquals(ExternalBatchAppendContract.EXTRA_SELECT_BOOK, ExternalOneClickImportContract.EXTRA_SELECT_BOOK)
         assertEquals("com.mancang.shelf.extra.REQUEST_ID", ExternalOneClickImportContract.EXTRA_REQUEST_ID)
         assertEquals("com.mancang.shelf.extra.CHAPTER_COUNT", ExternalOneClickImportContract.EXTRA_CHAPTER_COUNT)
         assertEquals("com.mancang.shelf.extra.SKIPPED_CHAPTERS", ExternalOneClickImportContract.EXTRA_SKIPPED_CHAPTERS)

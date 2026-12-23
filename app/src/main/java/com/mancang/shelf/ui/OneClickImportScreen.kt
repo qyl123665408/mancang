@@ -71,6 +71,8 @@ fun OneClickImportScreen(
     onUseBatchAppend: (comicId: Long, uris: List<android.net.Uri>) -> Unit,
     /** 3.5：外部接口 V3 模式——隐藏重新选择 / 改用批量追加等会偏离调用方请求的入口，只保留移除与导入 / 返回 */
     externalMode: Boolean = false,
+    /** 3.51：仅外部 V3 预览页提供“更换目标作品”入口；扫描/暂存/提交/完成阶段不显示。 */
+    onChangeTarget: (() -> Unit)? = null,
 ) {
     val stage = vm.stage
     BackHandler(enabled = stage !is OneClickStage.Working) { onBack() }
@@ -115,7 +117,14 @@ fun OneClickImportScreen(
                         Text(stage.message, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                is OneClickStage.Preview -> PreviewContent(stage.preview, vm, onReselect, onUseBatchAppend, externalMode = externalMode)
+                is OneClickStage.Preview -> PreviewContent(
+                    stage.preview,
+                    vm,
+                    onReselect,
+                    onUseBatchAppend,
+                    externalMode = externalMode,
+                    onChangeTarget = onChangeTarget,
+                )
                 is OneClickStage.Working -> Column(
                     Modifier.fillMaxSize().padding(24.dp),
                     verticalArrangement = Arrangement.Center,
@@ -130,7 +139,15 @@ fun OneClickImportScreen(
                     }
                 }
                 is OneClickStage.Done -> DoneContent(stage.result, onOpenComic, onBack, externalMode = externalMode)
-                is OneClickStage.Failed -> FailedContent(stage.message, stage.hasJob, vm, onReselect, onBack, externalMode = externalMode)
+                is OneClickStage.Failed -> FailedContent(
+                    stage.message,
+                    stage.hasJob,
+                    vm,
+                    onReselect,
+                    onBack,
+                    externalMode = externalMode,
+                    onChangeTarget = onChangeTarget,
+                )
             }
         }
     }
@@ -190,13 +207,24 @@ private fun PreviewContent(
     onReselect: () -> Unit,
     onUseBatchAppend: (Long, List<android.net.Uri>) -> Unit,
     externalMode: Boolean = false,
+    onChangeTarget: (() -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             item(key = "head") {
                 Surface(color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
-                        Text("追加到《${preview.targetTitle}》", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "追加到《${preview.targetTitle}》",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (externalMode && onChangeTarget != null) {
+                                TextButton(onClick = onChangeTarget) { Text("更换目标作品", maxLines = 1) }
+                            }
+                        }
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "已选 ${preview.uris.size} 个压缩包 · 本次将导入 ${preview.workingCount} 话" +
@@ -434,6 +462,7 @@ private fun FailedContent(
     onReselect: () -> Unit,
     onBack: () -> Unit,
     externalMode: Boolean = false,
+    onChangeTarget: (() -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text("导入未完成", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
@@ -448,7 +477,12 @@ private fun FailedContent(
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("丢弃任务") }
             Spacer(Modifier.height(8.dp))
-        } else if (!externalMode) {
+        } else if (externalMode) {
+            if (onChangeTarget != null) {
+                OutlinedButton(onClick = onChangeTarget, modifier = Modifier.fillMaxWidth()) { Text("重新选择目标") }
+                Spacer(Modifier.height(8.dp))
+            }
+        } else {
             OutlinedButton(onClick = onReselect, modifier = Modifier.fillMaxWidth()) { Text("重新选择压缩包") }
             Spacer(Modifier.height(8.dp))
         }

@@ -11,6 +11,8 @@ import com.mancang.shelf.data.ComicCard
 import com.mancang.shelf.data.ExternalBatchAppendContract
 import com.mancang.shelf.data.ExternalImportContract
 import com.mancang.shelf.data.ExternalOneClickImportContract
+import com.mancang.shelf.data.ExternalRetargetConfirmation
+import com.mancang.shelf.data.ExternalTargetRef
 import com.mancang.shelf.data.LibraryRepository
 import com.mancang.shelf.data.UserPreferences
 import kotlinx.coroutines.Dispatchers
@@ -38,14 +40,24 @@ class ExternalOneClickImportViewModel(
     sealed interface Stage {
         data object Gate : Stage
         data object Loading : Stage
-        data class PickTarget(val cards: List<ComicCard>, val notice: String?) : Stage
+        data class PickTarget(
+            val cards: List<ComicCard>,
+            val notice: String?,
+            /** 非空表示从预览页进入的“更换目标作品”子流程；返回/取消必须回到原预览而不是结束请求。 */
+            val replacing: ExternalTargetRef? = null,
+            /** 原目标已不在有效作品列表（被删除/回收站）时为 true：此时不能返回旧预览继续导入，返回即取消请求。 */
+            val originalGone: Boolean = false,
+        ) : Stage
         data class Starting(val comicId: Long, val title: String) : Stage
-        data object Running : Stage
+        data class Running(val comicId: Long, val title: String) : Stage
     }
 
     var stage by mutableStateOf<Stage>(Stage.Loading); private set
-    var query by mutableStateOf(request?.bookTitle.orEmpty()); private set
+    var query by mutableStateOf(if (request?.selectBookMode == true) "" else request?.bookTitle.orEmpty()); private set
     var finishResult by mutableStateOf<ExternalBatchAppendContract.BatchAppendResult?>(null); private set
+    var pendingRetarget by mutableStateOf<ExternalRetargetConfirmation?>(null); private set
+    var retargetFetchError by mutableStateOf<String?>(null); private set
+    private var retargetLoading = false
 
     private val sessionToken = UUID.randomUUID().toString().replace("-", "").take(16)
     private var lockHeld = false
@@ -66,7 +78,7 @@ class ExternalOneClickImportViewModel(
             if (prefs.currentMode == AppMode.READER) {
                 stage = Stage.Gate
             } else {
-                loadTargets(autoSelect = true)
+                loadTargets(autoSelect = !request.selectBookMode)
             }
         }
     }
@@ -74,12 +86,25 @@ class ExternalOneClickImportViewModel(
     fun switchToAuthorAndContinue() {
         if (stage !is Stage.Gate) return
         prefs.setMode(AppMode.AUTHOR)
-        loadTargets(autoSelect = true)
+        loadTargets(autoSelect = request?.selectBookMode != true)
     }
 
     fun cancelGate() = finishCancelled()
 
+    /** 首次选择页取消：结束本次外部请求。 */
     fun cancelTarget() = finishCancelled()
+
+    /** 选择页返回：换目标时回原预览（不结束请求、不回传、不释放锁）；首次选择时按取消结束。 */
+    fun backFromTarget() {
+        val s = stage as? Stage.PickTarget ?: return
+        pendingRetarget = null
+        val replacing = s.replacing
+        if (replacing != null && !s.originalGone) {
+            stage = Stage.Running(replacing.comicId, replacing.title)
+        } else {
+            finishCancelled()
+        }
+    }
 
     fun updateQuery(v: String) {
         query = v.take(200)
@@ -112,15 +137,23 @@ class ExternalOneClickImportViewModel(
                 )
                 return@launch
             }
-            if (autoSelect) {
+            if (autoSelect && !req.selectBookMode) {
                 val wanted = req.bookTitle.trim()
                 val exact = cards.filter { it.comic.title.trim().equals(wanted, ignoreCase = true) }
                 if (exact.size == 1) {
-                    selectComic(exact.first())
+                    val target = exact.first()
+                    stage = Stage.Starting(target.comic.id, target.comic.title)
                     return@launch
                 }
             }
-            stage = Stage.PickTarget(cards = cards, notice = pickNotice(req.bookTitle, cards))
+            stage = Stage.PickTarget(
+                cards = cards,
+                notice = if (req.selectBookMode) {
+                    "请选择要一键定位导入的已有作品；外部请求不会新建作品"
+                } else {
+                    pickNotice(req.bookTitle, cards)
+                },
+            )
         }
     }
 
@@ -136,12 +169,75 @@ class ExternalOneClickImportViewModel(
 
     fun selectComic(card: ComicCard) {
         if (finishResult != null) return
-        if (stage is Stage.Starting || stage is Stage.Running) return
-        stage = Stage.Starting(card.comic.id, card.comic.title)
+        val s = stage as? Stage.PickTarget ?: return
+        val replacing = s.replacing
+        if (replacing == null) {
+            stage = Stage.Starting(card.comic.id, card.comic.title)
+            return
+        }
+        val picked = ExternalTargetRef(card.comic.id, card.comic.title)
+        if (picked.comicId == replacing.comicId && picked.title.trim() == replacing.title.trim()) {
+            // 选中与原目标相同的作品：直接回原预览，保留原扫描/移除处理，不重新扫描。
+            stage = Stage.Running(replacing.comicId, replacing.title)
+        } else {
+            pendingRetarget = ExternalRetargetConfirmation(replacing, picked)
+        }
+    }
+
+    /** 预览页点「更换目标作品」：读取最新作品列表后进入换目标选择页，原预览暂存保留。 */
+    fun beginRetarget() {
+        if (finishResult != null || retargetLoading) return
+        val running = stage as? Stage.Running ?: return
+        if (request == null) return
+        retargetLoading = true
+        retargetFetchError = null
+        viewModelScope.launch {
+            try {
+                val cards = withContext(Dispatchers.IO) { repo.observeCards().first() }
+                if (finishResult != null || stage != running) return@launch
+                val original = ExternalTargetRef(running.comicId, running.title)
+                val refreshed = cards.firstOrNull { it.comic.id == running.comicId }
+                val originalGone = refreshed == null
+                val notice = when {
+                    originalGone ->
+                        "原目标作品《${running.title}》已不存在（可能已删除或移入回收站），请重新选择目标作品；返回将取消本次请求"
+                    refreshed!!.comic.title.trim() != running.title.trim() ->
+                        "原目标《${running.title}》已改名为《${refreshed.comic.title}》，请确认目标作品；返回将保留当前预览"
+                    else ->
+                        "当前目标：《${running.title}》。选择其他作品后会重新扫描和查重；返回将保留当前预览"
+                }
+                query = ""
+                pendingRetarget = null
+                stage = Stage.PickTarget(cards = cards, notice = notice, replacing = original, originalGone = originalGone)
+            } catch (e: Throwable) {
+                if (finishResult == null) {
+                    retargetFetchError = "读取作品列表失败：${e.message?.takeIf { it.isNotBlank() } ?: "未知错误"}，请重试"
+                }
+            } finally {
+                retargetLoading = false
+            }
+        }
+    }
+
+    fun dismissRetargetFetchError() {
+        retargetFetchError = null
+    }
+
+    fun dismissRetargetConfirm() {
+        pendingRetarget = null
+    }
+
+    /** 确认更换为另一本作品：进入 Starting 触发 UI 按原请求重新扫描，仍停留预览等待用户确认。 */
+    fun confirmRetarget() {
+        val confirm = pendingRetarget ?: return
+        pendingRetarget = null
+        if (finishResult != null) return
+        stage = Stage.Starting(confirm.target.comicId, confirm.target.title)
     }
 
     fun markRunning() {
-        if (stage is Stage.Starting) stage = Stage.Running
+        val s = stage as? Stage.Starting ?: return
+        stage = Stage.Running(s.comicId, s.title)
     }
 
     fun filteredCards(): List<ComicCard> {
@@ -156,6 +252,7 @@ class ExternalOneClickImportViewModel(
 
     fun finishCancelled() {
         if (finishResult != null) return
+        pendingRetarget = null
         releaseLock()
         finishResult = ExternalOneClickImportContract.cancelled(requestId)
     }

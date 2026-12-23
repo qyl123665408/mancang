@@ -13,6 +13,7 @@ class ExternalBatchAppendContractTest {
         assertEquals("com.mancang.shelf.ExternalBatchAppendActivity", ExternalBatchAppendContract.RECEIVER_ACTIVITY)
         assertEquals("com.mancang.shelf.extra.CHAPTER_TITLES", ExternalBatchAppendContract.EXTRA_CHAPTER_TITLES)
         assertEquals("com.mancang.shelf.extra.CHAPTER_NUMBERS", ExternalBatchAppendContract.EXTRA_CHAPTER_NUMBERS)
+        assertEquals("com.mancang.shelf.extra.SELECT_BOOK", ExternalBatchAppendContract.EXTRA_SELECT_BOOK)
         assertEquals("com.mancang.shelf.extra.CHAPTER_COUNT", ExternalBatchAppendContract.EXTRA_CHAPTER_COUNT)
         assertEquals("com.mancang.shelf.extra.SKIPPED_CHAPTERS", ExternalBatchAppendContract.EXTRA_SKIPPED_CHAPTERS)
         assertEquals("com.mancang.shelf.extra.MESSAGE", ExternalBatchAppendContract.EXTRA_MESSAGE)

@@ -99,16 +99,31 @@ class ExternalBatchAppendActivity : ComponentActivity() {
                     val stage = importVm.stage
                     LaunchedEffect(stage) {
                         when (stage) {
-                            is ImportViewModel.Stage.Done -> lastDoneResult = stage.result
+                            is ImportViewModel.Stage.Done -> {
+                                lastDoneResult = stage.result
+                                lastFailedMessage = null
+                                lastScanFatal = null
+                            }
                             is ImportViewModel.Stage.Preview -> {
+                                lastDoneResult = null
+                                lastFailedMessage = null
                                 lastScanFatal = stage.scan.fatal ?: if (stage.scan.isMancangBackup) {
                                     "压缩包里是漫藏备份文件，不是可用于追加章节的漫画压缩包"
                                 } else {
                                     null
                                 }
                             }
-                            is ImportViewModel.Stage.Failed -> lastFailedMessage = stage.message
-                            else -> {}
+                            is ImportViewModel.Stage.Failed -> {
+                                lastDoneResult = null
+                                lastScanFatal = null
+                                lastFailedMessage = stage.message
+                            }
+                            // 换目标后的重新扫描必须先清掉旧目标的结果/失败记录，避免返回时误回传旧结果。
+                            is ImportViewModel.Stage.Scanning, is ImportViewModel.Stage.Working, is ImportViewModel.Stage.Idle -> {
+                                lastDoneResult = null
+                                lastScanFatal = null
+                                lastFailedMessage = null
+                            }
                         }
                     }
                     val coordResult = coord.finishResult
