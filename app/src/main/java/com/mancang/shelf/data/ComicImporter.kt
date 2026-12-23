@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.room.withTransaction
+import com.mancang.shelf.util.BatchPlacement
 import com.mancang.shelf.util.ChapterNumbering
 import com.mancang.shelf.util.ImportRules
 import com.mancang.shelf.util.NaturalOrder
@@ -98,6 +99,14 @@ data class ImportJobPage(
     val archiveIndex: Int = 0,
 )
 
+/** 3.3：追加预览时目标作品已有章节快照（提交时用于确认目录未变化） */
+@Serializable
+data class PlacementSnapshotEntry(
+    val id: Long,
+    val title: String,
+    val sortOrder: Int = 0,
+)
+
 @Serializable
 data class ImportJobChapter(
     val title: String,
@@ -108,6 +117,8 @@ data class ImportJobChapter(
     val staged: List<String> = emptyList(),
     /** 暂存失败的页："原始文件名：原因" */
     val failedPages: List<String> = emptyList(),
+    /** 3.3：追加时指定的目标章节序号（第几话位置）；null 表示按原逻辑追加到末尾 */
+    val targetNumber: Long? = null,
 ) {
     companion object {
         const val STATUS_PENDING = "pending"
@@ -137,6 +148,8 @@ data class ImportJob(
     val chapters: List<ImportJobChapter> = emptyList(),
     /** 追加预览阶段已判为与现有章节内容完全相同、未写入任务的章节数（用于如实汇报跳过数量） */
     val preSkippedDuplicates: Int = 0,
+    /** 3.3：使用按第几话位置插入时的目标作品目录快照；null 表示沿用旧版末尾追加 */
+    val placementSnapshot: List<PlacementSnapshotEntry>? = null,
     val createdAt: Long = 0L,
     val committed: Boolean = false,
 ) {
@@ -202,6 +215,8 @@ data class ImportPlanInput(
     val detailExt: String? = null,
     val chapters: List<ImportJobChapter> = emptyList(),
     val preSkippedDuplicates: Int = 0,
+    /** 3.3：非空表示本次使用了「指定第几话位置」插入，提交时按快照核对目录并顺延已有编号 */
+    val placementSnapshot: List<PlacementSnapshotEntry>? = null,
 )
 
 /**
@@ -1095,6 +1110,7 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             detailExt = input.detailExt,
             chapters = input.chapters.filter { it.pages.isNotEmpty() },
             preSkippedDuplicates = input.preSkippedDuplicates,
+            placementSnapshot = input.placementSnapshot,
             createdAt = System.currentTimeMillis(),
         )
         writeJob(job)
@@ -1375,8 +1391,27 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             return ImportCommitResult(c.id, 0, 0, skipped, failedPages, notes + "该导入任务已经提交过，无需重复导入", alreadyCommitted = true)
         }
 
+        // 4.4) 3.3：按「第几话位置」插入 —— 核对预览时的目标目录快照，规划最终顺序与已有章节顺延
+        var placementPlan: BatchPlacement.Plan? = null
+        if (job.isAppend && job.placementSnapshot != null) {
+            val fresh = chapterDao.getActive(job.comicId)
+            val freshSnapshot = fresh.map { PlacementSnapshotEntry(it.id, it.title, it.sortOrder) }
+            if (freshSnapshot != job.placementSnapshot) {
+                throw ImportException("目标作品的章节目录在预览后发生了变化，请丢弃该任务后重新导入")
+            }
+            val computed = BatchPlacement.plan(
+                existing = fresh.map { BatchPlacement.Existing(it.id, it.title) },
+                incoming = plans.mapIndexed { planIndex, p ->
+                    BatchPlacement.Incoming(planIndex, p.jobChapter.title.trim(), p.jobChapter.targetNumber)
+                },
+            )
+            if (computed.errors.isNotEmpty()) throw ImportException(computed.errors.joinToString("；"))
+            // 指定位置的新章节全部因重复被跳过时，按旧逻辑处理剩余未指定位置章节
+            if (computed.hasTarget) placementPlan = computed
+        }
+
         // 4.5) 3.0：批量导入/追加同样检查章节编号唯一（目标书内 + 本批次重号），避免绕过编号规则
-        run {
+        if (placementPlan == null) run {
             val existingSlots = if (job.isAppend) {
                 chapterDao.getActive(job.comicId).map { ChapterNumbering.ChapterSlot(it.id, it.title, it.sortOrder) }
             } else emptyList()
@@ -1466,46 +1501,84 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
             val now = System.currentTimeMillis()
             kotlinx.coroutines.runBlocking {
                 db.withTransaction {
-                    var sort = if (job.isAppend) chapterDao.maxSortOrder(job.comicId) + 1 else 0
-                    if (!job.isAppend) {
-                        val comicId = comicDao.insert(
-                            ComicEntity(
-                                title = title,
-                                description = job.description,
-                                coverFileName = newCover,
-                                detailCoverFileName = newDetail,
-                                sortOrder = comicDao.maxSortOrder() + 1,
-                                createdAt = now,
-                                updatedAt = now,
-                            )
-                        )
-                        targetComicId = comicId
-                        if (job.shelfCopy) comicDao.insertShelf(ShelfMemberEntity(comicId = comicId, addedAt = now))
-                    }
-                    for (p in plans) {
-                        val chapterId = chapterDao.insert(
-                            ChapterEntity(
-                                comicId = targetComicId,
-                                title = p.jobChapter.title.trim().ifEmpty { "未命名章节" },
-                                sortOrder = sort++,
-                                createdAt = now,
-                                updatedAt = now,
-                            )
-                        )
-                        p.pages.forEachIndexed { order, (pi, pg) ->
-                            pageDao.insert(
-                                PageEntity(
-                                    chapterId = chapterId,
-                                    fileName = p.fileNames[order],
-                                    originalName = pg.name,
-                                    width = if (pg.width > 0) pg.width else 1,
-                                    height = if (pg.height > 0) pg.height else 1,
-                                    sortOrder = order,
+                    if (placementPlan != null) {
+                        // 3.3：按规划好的最终目录写库（已有章节改号/移动，新章节插到对应位置）
+                        for (r in placementPlan.existingRenumbers) {
+                            chapterDao.updateTitle(r.id, r.newTitle, now)
+                        }
+                        for ((finalIndex, entry) in placementPlan.finalOrder.withIndex()) {
+                            val existingId = entry.existingId
+                            if (existingId != null) {
+                                chapterDao.updateSortOrder(existingId, finalIndex)
+                                continue
+                            }
+                            val p = plans[entry.newKey!!]
+                            val chapterId = chapterDao.insert(
+                                ChapterEntity(
+                                    comicId = targetComicId,
+                                    title = entry.title.trim().ifEmpty { "未命名章节" },
+                                    sortOrder = finalIndex,
+                                    createdAt = now,
+                                    updatedAt = now,
                                 )
                             )
-                            newPages++
+                            p.pages.forEachIndexed { order, (pi, pg) ->
+                                pageDao.insert(
+                                    PageEntity(
+                                        chapterId = chapterId,
+                                        fileName = p.fileNames[order],
+                                        originalName = pg.name,
+                                        width = if (pg.width > 0) pg.width else 1,
+                                        height = if (pg.height > 0) pg.height else 1,
+                                        sortOrder = order,
+                                    )
+                                )
+                                newPages++
+                            }
+                            newChapters++
                         }
-                        newChapters++
+                    } else {
+                        var sort = if (job.isAppend) chapterDao.maxSortOrder(job.comicId) + 1 else 0
+                        if (!job.isAppend) {
+                            val comicId = comicDao.insert(
+                                ComicEntity(
+                                    title = title,
+                                    description = job.description,
+                                    coverFileName = newCover,
+                                    detailCoverFileName = newDetail,
+                                    sortOrder = comicDao.maxSortOrder() + 1,
+                                    createdAt = now,
+                                    updatedAt = now,
+                                )
+                            )
+                            targetComicId = comicId
+                            if (job.shelfCopy) comicDao.insertShelf(ShelfMemberEntity(comicId = comicId, addedAt = now))
+                        }
+                        for (p in plans) {
+                            val chapterId = chapterDao.insert(
+                                ChapterEntity(
+                                    comicId = targetComicId,
+                                    title = p.jobChapter.title.trim().ifEmpty { "未命名章节" },
+                                    sortOrder = sort++,
+                                    createdAt = now,
+                                    updatedAt = now,
+                                )
+                            )
+                            p.pages.forEachIndexed { order, (pi, pg) ->
+                                pageDao.insert(
+                                    PageEntity(
+                                        chapterId = chapterId,
+                                        fileName = p.fileNames[order],
+                                        originalName = pg.name,
+                                        width = if (pg.width > 0) pg.width else 1,
+                                        height = if (pg.height > 0) pg.height else 1,
+                                        sortOrder = order,
+                                    )
+                                )
+                                newPages++
+                            }
+                            newChapters++
+                        }
                     }
                 }
             }
@@ -1519,7 +1592,19 @@ class ComicImporter(private val context: Context, private val repo: LibraryRepos
         // 8) 提交成功后的清理与完成标记独立处理：即使失败也绝不进入删除正式文件的分支
         runCatching { writeJob(job.copy(committed = true)) }
         runCatching { dir.deleteRecursively() }
-        if (existingComic != null) notes.add(0, "已追加到《${existingComic.title}》末尾")
+        if (existingComic != null) {
+            val plan = placementPlan
+            if (plan != null && plan.hasTarget) {
+                val shift = plan.existingRenumbers.size
+                notes.add(
+                    0,
+                    if (shift > 0) "已按指定位置插入章节到《${existingComic.title}》（已有 $shift 话序号已顺延）"
+                    else "已按指定位置插入章节到《${existingComic.title}》",
+                )
+            } else {
+                notes.add(0, "已追加到《${existingComic.title}》末尾")
+            }
+        }
         return ImportCommitResult(
             comicId = targetComicId,
             newChapters = newChapters,

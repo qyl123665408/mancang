@@ -16,6 +16,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mancang.shelf.data.ExternalBatchAppendContract
 import com.mancang.shelf.data.ExternalImportContract
 import com.mancang.shelf.data.ImportCommitResult
+import com.mancang.shelf.ui.AppLockScreen
 import com.mancang.shelf.ui.ExternalBatchAppendScreen
 import com.mancang.shelf.ui.ExternalBatchAppendViewModel
 import com.mancang.shelf.ui.ImportViewModel
@@ -53,104 +54,115 @@ class ExternalBatchAppendActivity : ComponentActivity() {
         }
 
         setContent {
-            val importFactory = remember {
-                object : ViewModelProvider.Factory {
-                    @Suppress("UNCHECKED_CAST")
-                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                        ImportViewModel(container.repo, container.importer) as T
-                }
-            }
-            val coordFactory = remember {
-                object : ViewModelProvider.Factory {
-                    @Suppress("UNCHECKED_CAST")
-                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                        ExternalBatchAppendViewModel(
-                            appContext = applicationContext,
-                            repo = container.repo,
-                            prefs = container.prefs,
-                            request = request,
-                            parseError = parseErrorResult,
-                        ) as T
-                }
-            }
-            val importVm: ImportViewModel = viewModel(key = "external_batch_import", factory = importFactory)
-            val coord: ExternalBatchAppendViewModel = viewModel(key = "external_batch_coord", factory = coordFactory)
-            importVmRef = importVm
-            coordRef = coord
-
-            val stage = importVm.stage
-            LaunchedEffect(stage) {
-                when (stage) {
-                    is ImportViewModel.Stage.Done -> lastDoneResult = stage.result
-                    is ImportViewModel.Stage.Preview -> {
-                        lastScanFatal = stage.scan.fatal ?: if (stage.scan.isMancangBackup) {
-                            "压缩包里是漫藏备份文件，不是可用于追加章节的漫画压缩包"
-                        } else {
-                            null
-                        }
-                    }
-                    is ImportViewModel.Stage.Failed -> lastFailedMessage = stage.message
-                    else -> {}
-                }
-            }
-            val coordResult = coord.finishResult
-            LaunchedEffect(coordResult) {
-                val r = coordResult ?: return@LaunchedEffect
-                coord.onResultConsumed()
-                deliverResult(r, null)
-            }
-
-            val onPreviewBack: () -> Unit = {
-                val done = lastDoneResult
-                val result = when {
-                    done != null -> resultFromDone(done, request?.requestId)
-                    lastFailedMessage != null -> {
-                        val msg = lastFailedMessage.orEmpty()
-                        ExternalBatchAppendContract.failure(
-                            statusForMessage(msg, ExternalImportContract.STATUS_FAILED),
-                            request?.requestId,
-                            msg,
-                        )
-                    }
-                    lastScanFatal != null -> {
-                        val msg = lastScanFatal.orEmpty()
-                        ExternalBatchAppendContract.failure(
-                            statusForMessage(msg, ExternalImportContract.STATUS_INVALID_INPUT),
-                            request?.requestId,
-                            msg,
-                        )
-                    }
-                    else -> ExternalBatchAppendContract.cancelled(request?.requestId)
-                }
-                coord.releaseLock()
-                deliverResult(result, null)
-            }
-            val onPreviewOpenComic: (Long) -> Unit = { comicId ->
-                val done = lastDoneResult
-                val result = if (done != null) {
-                    resultFromDone(done, request?.requestId)
-                } else {
-                    ExternalBatchAppendContract.cancelled(request?.requestId)
-                }
-                coord.releaseLock()
-                deliverResult(result, comicId)
-            }
-
             val themeMode by container.prefs.themeMode.collectAsStateWithLifecycle()
             val darkTheme = when (themeMode) {
                 1 -> false
                 2 -> true
                 else -> isSystemInDarkTheme()
             }
+            val locked by container.appLock.locked.collectAsStateWithLifecycle()
             ManCangTheme(darkTheme = darkTheme) {
-                ExternalBatchAppendScreen(
-                    coord = coord,
-                    importVm = importVm,
-                    repo = container.repo,
-                    request = request,
-                    onPreviewBack = onPreviewBack,
-                    onPreviewOpenComic = onPreviewOpenComic,
-                )
+                if (locked) {
+                    // 3.3：开启应用锁后必须先解锁，未解锁时不创建导入 ViewModel、不读取压缩包；返回来源按取消回执
+                    AppLockScreen(
+                        appLock = container.appLock,
+                        onBack = {
+                            deliverResult(ExternalBatchAppendContract.cancelled(request?.requestId), null)
+                        },
+                    )
+                } else {
+                    val importFactory = remember {
+                        object : ViewModelProvider.Factory {
+                            @Suppress("UNCHECKED_CAST")
+                            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                                ImportViewModel(container.repo, container.importer) as T
+                        }
+                    }
+                    val coordFactory = remember {
+                        object : ViewModelProvider.Factory {
+                            @Suppress("UNCHECKED_CAST")
+                            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                                ExternalBatchAppendViewModel(
+                                    appContext = applicationContext,
+                                    repo = container.repo,
+                                    prefs = container.prefs,
+                                    request = request,
+                                    parseError = parseErrorResult,
+                                ) as T
+                        }
+                    }
+                    val importVm: ImportViewModel = viewModel(key = "external_batch_import", factory = importFactory)
+                    val coord: ExternalBatchAppendViewModel = viewModel(key = "external_batch_coord", factory = coordFactory)
+                    importVmRef = importVm
+                    coordRef = coord
+
+                    val stage = importVm.stage
+                    LaunchedEffect(stage) {
+                        when (stage) {
+                            is ImportViewModel.Stage.Done -> lastDoneResult = stage.result
+                            is ImportViewModel.Stage.Preview -> {
+                                lastScanFatal = stage.scan.fatal ?: if (stage.scan.isMancangBackup) {
+                                    "压缩包里是漫藏备份文件，不是可用于追加章节的漫画压缩包"
+                                } else {
+                                    null
+                                }
+                            }
+                            is ImportViewModel.Stage.Failed -> lastFailedMessage = stage.message
+                            else -> {}
+                        }
+                    }
+                    val coordResult = coord.finishResult
+                    LaunchedEffect(coordResult) {
+                        val r = coordResult ?: return@LaunchedEffect
+                        coord.onResultConsumed()
+                        deliverResult(r, null)
+                    }
+
+                    val onPreviewBack: () -> Unit = {
+                        val done = lastDoneResult
+                        val result = when {
+                            done != null -> resultFromDone(done, request?.requestId)
+                            lastFailedMessage != null -> {
+                                val msg = lastFailedMessage.orEmpty()
+                                ExternalBatchAppendContract.failure(
+                                    statusForMessage(msg, ExternalImportContract.STATUS_FAILED),
+                                    request?.requestId,
+                                    msg,
+                                )
+                            }
+                            lastScanFatal != null -> {
+                                val msg = lastScanFatal.orEmpty()
+                                ExternalBatchAppendContract.failure(
+                                    statusForMessage(msg, ExternalImportContract.STATUS_INVALID_INPUT),
+                                    request?.requestId,
+                                    msg,
+                                )
+                            }
+                            else -> ExternalBatchAppendContract.cancelled(request?.requestId)
+                        }
+                        coord.releaseLock()
+                        deliverResult(result, null)
+                    }
+                    val onPreviewOpenComic: (Long) -> Unit = { comicId ->
+                        val done = lastDoneResult
+                        val result = if (done != null) {
+                            resultFromDone(done, request?.requestId)
+                        } else {
+                            ExternalBatchAppendContract.cancelled(request?.requestId)
+                        }
+                        coord.releaseLock()
+                        deliverResult(result, comicId)
+                    }
+
+                    ExternalBatchAppendScreen(
+                        coord = coord,
+                        importVm = importVm,
+                        repo = container.repo,
+                        request = request,
+                        onPreviewBack = onPreviewBack,
+                        onPreviewOpenComic = onPreviewOpenComic,
+                    )
+                }
             }
         }
     }

@@ -57,7 +57,7 @@ fun ExternalBatchAppendScreen(
     val stage = coord.stage
     LaunchedEffect(stage) {
         if (stage is ExternalBatchAppendViewModel.Stage.Starting && request != null && coord.finishResult == null) {
-            importVm.scanAppendZipsWithTitles(stage.comicId, request.uris, request.chapterTitles)
+            importVm.scanAppendZipsWithTitles(stage.comicId, request.uris, request.chapterTitles, request.chapterNumbers)
             coord.markRunning()
         }
     }

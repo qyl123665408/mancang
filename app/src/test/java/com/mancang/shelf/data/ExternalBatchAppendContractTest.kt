@@ -12,6 +12,7 @@ class ExternalBatchAppendContractTest {
         assertEquals("com.mancang.shelf.action.APPEND_CHAPTERS_V2", ExternalBatchAppendContract.ACTION_APPEND_V2)
         assertEquals("com.mancang.shelf.ExternalBatchAppendActivity", ExternalBatchAppendContract.RECEIVER_ACTIVITY)
         assertEquals("com.mancang.shelf.extra.CHAPTER_TITLES", ExternalBatchAppendContract.EXTRA_CHAPTER_TITLES)
+        assertEquals("com.mancang.shelf.extra.CHAPTER_NUMBERS", ExternalBatchAppendContract.EXTRA_CHAPTER_NUMBERS)
         assertEquals("com.mancang.shelf.extra.CHAPTER_COUNT", ExternalBatchAppendContract.EXTRA_CHAPTER_COUNT)
         assertEquals("com.mancang.shelf.extra.SKIPPED_CHAPTERS", ExternalBatchAppendContract.EXTRA_SKIPPED_CHAPTERS)
         assertEquals("com.mancang.shelf.extra.MESSAGE", ExternalBatchAppendContract.EXTRA_MESSAGE)
@@ -109,5 +110,44 @@ class ExternalBatchAppendContractTest {
             "错".repeat(800),
         )
         assertEquals(ExternalBatchAppendContract.MAX_MESSAGE_LENGTH, r.message!!.length)
+    }
+
+    @Test
+    fun missingChapterNumbersBecomeAllNullOfSameLength() {
+        val parsed = ExternalBatchAppendContract.normalizeChapterNumbers(null, 3)
+        assertNull(parsed.error)
+        assertEquals(listOf<Long?>(null, null, null), parsed.numbers)
+    }
+
+    @Test
+    fun chapterNumbersZeroMeansAppendAndPositiveMeansTarget() {
+        val parsed = ExternalBatchAppendContract.normalizeChapterNumbers(listOf(3, 0, 7), 3)
+        assertNull(parsed.error)
+        assertEquals(listOf(3L, null, 7L), parsed.numbers)
+    }
+
+    @Test
+    fun chapterNumbersMustMatchArchiveCount() {
+        val parsed = ExternalBatchAppendContract.normalizeChapterNumbers(listOf(2, 3), 3)
+        assertNull(parsed.numbers)
+        assertNotNull(parsed.error)
+        assertEquals(true, parsed.error!!.contains("CHAPTER_NUMBERS 数量必须与 ClipData 压缩包数量一致"))
+        assertEquals(true, parsed.error!!.contains("2 个序号"))
+        assertEquals(true, parsed.error!!.contains("3 个压缩包"))
+    }
+
+    @Test
+    fun chapterNumbersRejectNegativeDuplicateAndTooLarge() {
+        val neg = ExternalBatchAppendContract.normalizeChapterNumbers(listOf(-1, 2), 2)
+        assertNotNull(neg.error)
+        assertEquals(true, neg.error!!.contains("第 1 项不能为负数"))
+
+        val dup = ExternalBatchAppendContract.normalizeChapterNumbers(listOf(4, 0, 4), 3)
+        assertNotNull(dup.error)
+        assertEquals(true, dup.error!!.contains("第 1 个与第 3 个压缩包都指定了第4话"))
+
+        val huge = ExternalBatchAppendContract.normalizeChapterNumbers(listOf(1_000_000), 1)
+        assertNotNull(huge.error)
+        assertEquals(true, huge.error!!.contains("超过上限"))
     }
 }

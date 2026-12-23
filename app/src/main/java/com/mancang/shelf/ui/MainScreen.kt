@@ -53,6 +53,8 @@ fun MainScreen(
     onOpenReadingSettings: () -> Unit,
     onOpenDataManage: () -> Unit,
     onOpenAbout: () -> Unit,
+    appLockEnabled: Boolean = false,
+    onOpenAppLock: () -> Unit = {},
 ) {
     val mode by prefs.mode.collectAsStateWithLifecycle()
     val isAuthor = mode == AppMode.AUTHOR
@@ -121,6 +123,8 @@ fun MainScreen(
                     onOpenDataManage = onOpenDataManage,
                     onOpenAbout = onOpenAbout,
                     onOpenReader = onOpenReader,
+                    appLockEnabled = appLockEnabled,
+                    onOpenAppLock = onOpenAppLock,
                 )
             }
         }

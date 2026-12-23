@@ -24,9 +24,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -61,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -326,6 +329,9 @@ private fun PreviewBody(
     }
     val errors = vm.validate(e, scan)
     var expanded by remember { mutableStateOf<Int?>(null) }
+    var placementDialog by remember { mutableStateOf<Int?>(null) }
+    val placementPlan = if (e.isAppend) vm.placementPlan(e) else null
+    val targetedCount = placementPlan?.newPlacements?.count { it.targetNumber != null } ?: 0
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -347,7 +353,12 @@ private fun PreviewBody(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         if (e.isAppend) {
-                            Text("新章节会追加到作品末尾；原书架关系保持不变。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                if (targetedCount > 0) "已为 $targetedCount 话设置插入位置：原有带编号章节按下方预览顺延，确认后生效；原书架关系保持不变。"
+                                else "可逐话点「设置第几话」指定插入位置；未设置的仍追加到作品末尾，原书架关系保持不变。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -463,7 +474,7 @@ private fun PreviewBody(
             item(key = "chapters-title") {
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("章节（${e.includedChapters.size} / ${e.chapters.size} 已勾选）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Text("顺序即导入后的章节顺序", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (e.isAppend) "可逐话设置第几话位置" else "顺序即导入后的章节顺序", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             itemsIndexed(e.chapters, key = { i, c -> "ch-$i-${c.sourceIndex}" }) { index, c ->
@@ -473,8 +484,40 @@ private fun PreviewBody(
                     isAppend = e.isAppend,
                     expanded = expanded == index,
                     onToggleExpand = { expanded = if (expanded == index) null else index },
+                    onEditPlacement = { placementDialog = index },
                     vm = vm,
                 )
+            }
+            if (e.isAppend && placementPlan != null && placementPlan.hasTarget) {
+                item(key = "placement-preview") {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)),
+                        modifier = Modifier.padding(vertical = 6.dp),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                            Text("插入位置结果预览", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            placementPlan.newPlacements.filter { it.targetNumber != null }.forEach { p ->
+                                Text(
+                                    "· 新「${p.title.ifBlank { "未命名章节" }}」→ 第${p.targetNumber}话（确认后位于目录第 ${p.finalIndex + 1} 位）",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
+                            val shifts = placementPlan.existingRenumbers
+                            if (shifts.isEmpty()) {
+                                Text("· 已有章节序号无需调整", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                            } else {
+                                Text("· 已有章节顺延（${shifts.size} 话）：", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                val shown = shifts.take(8).joinToString("；") { "「${it.oldTitle}」→「${it.newTitle}」" }
+                                Text(
+                                    "  $shown" + if (shifts.size > 8) " 等共 ${shifts.size} 话" else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // ---------- 空间与校验 ----------
@@ -541,6 +584,89 @@ private fun PreviewBody(
             }
         }
     }
+    placementDialog?.let { dlgIndex ->
+        val chapter = e.chapters.getOrNull(dlgIndex)
+        if (chapter != null) {
+            PlacementDialog(
+                chapter = chapter,
+                targetTitle = e.targetTitle,
+                onDismiss = { placementDialog = null },
+                onConfirm = { number ->
+                    vm.setChapterTarget(dlgIndex, number)
+                    placementDialog = null
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlacementDialog(
+    chapter: EditableChapter,
+    targetTitle: String,
+    onDismiss: () -> Unit,
+    onConfirm: (Long?) -> Unit,
+) {
+    var input by remember(chapter.sourceIndex, chapter.targetNumber) {
+        mutableStateOf(chapter.targetNumber?.toString().orEmpty())
+    }
+    var error by remember(chapter.sourceIndex) { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("设置插入位置") },
+        text = {
+            Column {
+                Text(
+                    "把《${targetTitle}》的「${chapter.name.ifBlank { "未命名章节" }}」放到第几话位置？",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { raw ->
+                        input = raw.filter { it.isDigit() }.take(6)
+                        error = null
+                    },
+                    label = { Text("第几话（留空 = 追加到末尾）") },
+                    singleLine = true,
+                    isError = error != null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    supportingText = {
+                        Text(error ?: if (input.isBlank()) "追加到作品末尾，不改变已有章节序号" else "原第${input}话及之后的带编号章节会依次顺延 1 话；话名开头也会改为「第${input}话」")
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    "目录中没有编号的「序章 / 番外」等章节保持原名和相对位置不变。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val raw = input.trim()
+                if (raw.isEmpty()) {
+                    onConfirm(null)
+                } else {
+                    val n = raw.toLongOrNull()
+                    if (n == null || n <= 0L || n > 999_999L) {
+                        error = "请输入 1～999999 之间的章节序号"
+                    } else {
+                        onConfirm(n)
+                    }
+                }
+            }) { Text("确定") }
+        },
+        dismissButton = {
+            Row {
+                if (chapter.targetNumber != null) {
+                    TextButton(onClick = { onConfirm(null) }) { Text("改回末尾追加") }
+                }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        },
+    )
 }
 
 @Composable
@@ -589,6 +715,7 @@ private fun ChapterEditCard(
     isAppend: Boolean,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
+    onEditPlacement: () -> Unit,
     vm: ImportViewModel,
 ) {
     val valid = c.effectiveCount
@@ -608,8 +735,8 @@ private fun ChapterEditCard(
                     textStyle = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { vm.moveChapter(index, -1) }, enabled = index > 0, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("↑") }
-                TextButton(onClick = { vm.moveChapter(index, 1) }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("↓") }
+                TextButton(onClick = { vm.moveChapter(index, -1) }, enabled = index > 0 && c.targetNumber == null, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("↑") }
+                TextButton(onClick = { vm.moveChapter(index, 1) }, enabled = c.targetNumber == null, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("↓") }
                 IconButton(onClick = { vm.removeChapter(index) }, enabled = c.included) { Icon(Icons.Default.Close, "移出本次导入", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             Text(
@@ -620,6 +747,21 @@ private fun ChapterEditCard(
             )
             if (c.loose && !c.included) {
                 Text("· 根目录的散图被单列为一话：确认要作为正文请勾选左侧复选框，否则保持不勾选即忽略", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(start = 12.dp))
+            }
+            if (isAppend) {
+                val target = c.targetNumber
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (target == null) "插入位置：末尾追加"
+                        else "插入位置：第${target}话（确认后按指定序号插入，已有章节按预览顺延）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (target != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onEditPlacement, enabled = c.included, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                        Text(if (target == null) "设置第几话" else "改位置", fontSize = 12.sp)
+                    }
+                }
             }
             c.issues.forEach { Text("· $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 12.dp)) }
             // 追加模式查重标记

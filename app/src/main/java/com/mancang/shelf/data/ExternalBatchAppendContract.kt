@@ -13,6 +13,8 @@ import android.net.Uri
  *    只允许追加到已有作品，不接收 file://、网页链接、本应用私有目录或 Intent.data/type；
  *  - BOOK_TITLE 必填，作为目标已有作品的搜索词；应用内仍需用户选择/确认，外部软件不能静默写入书库；
  *  - CHAPTER_TITLES 可选，数量必须与 ClipData 项数一致，仅对解析出恰好 1 话的压缩包覆盖话名；
+ *  - CHAPTER_NUMBERS 可选（3.3），int[]，数量必须与 ClipData 项数一致：0 表示该包按旧行为追加到末尾，
+ *    正整数表示该包（多话包则从该号起依次）插入到目标作品的第几话位置，原有带编号章节会顺延；应用内预览页仍可逐话修改或取消；
  *  - 与 V1 单章接口共用 STATUS / REQUEST_ID / IMAGE_COUNT 字段，并增加章节数、跳过重复章节数、说明字段。
  */
 object ExternalBatchAppendContract {
@@ -21,6 +23,7 @@ object ExternalBatchAppendContract {
     const val PACKAGE_NAME = "com.mancang.shelf"
 
     const val EXTRA_CHAPTER_TITLES = ExternalImportContract.PREFIX + "CHAPTER_TITLES"
+    const val EXTRA_CHAPTER_NUMBERS = ExternalImportContract.PREFIX + "CHAPTER_NUMBERS"
     const val EXTRA_CHAPTER_COUNT = ExternalImportContract.PREFIX + "CHAPTER_COUNT"
     const val EXTRA_SKIPPED_CHAPTERS = ExternalImportContract.PREFIX + "SKIPPED_CHAPTERS"
     const val EXTRA_MESSAGE = ExternalImportContract.PREFIX + "MESSAGE"
@@ -28,6 +31,7 @@ object ExternalBatchAppendContract {
     /** 单次批量请求最多接收的压缩包数量，防止一次提交过多文件。 */
     const val MAX_ARCHIVES = 200
     const val MAX_MESSAGE_LENGTH = 500
+    const val MAX_CHAPTER_NUMBER = 999_999L
 
     data class BatchAppendRequest(
         val uris: List<Uri>,
@@ -36,6 +40,8 @@ object ExternalBatchAppendContract {
         /** 与 [uris] 等长；null 表示该压缩包使用默认话名；空字符串已归一为 null */
         val chapterTitles: List<String?>,
         val requestId: String?,
+        /** 与 [uris] 等长；null 表示该包按原逻辑追加到末尾；正整数表示该包起始章节序号（多话包依次顺延） */
+        val chapterNumbers: List<Long?> = List(uris.size) { null },
     )
 
     data class ParseResult(
@@ -133,6 +139,44 @@ object ExternalBatchAppendContract {
         val error: String? = null,
     )
 
+    /**
+     * 清洗并校验 CHAPTER_NUMBERS（3.3）：
+     *  - 未提供（null）→ 生成与压缩包等长的 null 列表（全部追加到末尾，与 3.2 行为一致）；
+     *  - 数量与压缩包数量不一致 / 出现负数 / 超过上限 / 多个包使用同一序号 → 返回明确错误，整批拒绝；
+     *  - 0 表示该压缩包未指定位置（追加到末尾）；正整数表示该压缩包从第 N 话起依次插入。
+     */
+    fun normalizeChapterNumbers(rawNumbers: List<Int>?, archiveCount: Int): NumbersParse {
+        if (rawNumbers == null) return NumbersParse(numbers = List(archiveCount) { null })
+        if (rawNumbers.size != archiveCount) {
+            return NumbersParse(
+                error = "CHAPTER_NUMBERS 数量必须与 ClipData 压缩包数量一致（收到 ${rawNumbers.size} 个序号 / $archiveCount 个压缩包）",
+            )
+        }
+        val seen = HashMap<Long, Int>()
+        val out = ArrayList<Long?>(rawNumbers.size)
+        rawNumbers.forEachIndexed { i, raw ->
+            val n = raw.toLong()
+            when {
+                n < 0L -> return NumbersParse(error = "CHAPTER_NUMBERS 第 ${i + 1} 项不能为负数（0 表示未指定，正整数表示第几话）")
+                n == 0L -> out.add(null)
+                n > MAX_CHAPTER_NUMBER -> return NumbersParse(error = "CHAPTER_NUMBERS 第 ${i + 1} 项超过上限 $MAX_CHAPTER_NUMBER")
+                else -> {
+                    val prev = seen.put(n, i)
+                    if (prev != null) {
+                        return NumbersParse(error = "CHAPTER_NUMBERS 第 ${prev + 1} 个与第 ${i + 1} 个压缩包都指定了第${n}话，每个压缩包的起始序号必须不同")
+                    }
+                    out.add(n)
+                }
+            }
+        }
+        return NumbersParse(numbers = out)
+    }
+
+    data class NumbersParse(
+        val numbers: List<Long?>? = null,
+        val error: String? = null,
+    )
+
     /** 解析批量追加 Intent；不合法输入给出明确原因与状态，不截取部分文件继续执行。 */
     fun parseIntent(context: Context, intent: Intent?): ParseResult {
         if (intent == null) return ParseResult(
@@ -176,12 +220,22 @@ object ExternalBatchAppendContract {
         }
         val parsedTitles = normalizeChapterTitles(rawTitles, uris.size)
         if (parsedTitles.error != null) return bad(parsedTitles.error)
+        val rawNumbers: List<Int>? = if (intent.hasExtra(EXTRA_CHAPTER_NUMBERS)) {
+            val arr = runCatching { intent.getIntArrayExtra(EXTRA_CHAPTER_NUMBERS) }.getOrNull()
+                ?: return bad("CHAPTER_NUMBERS 必须是 int[]（IntArray），每个压缩包对应一个起始章节序号，0 表示追加到末尾")
+            arr.toList()
+        } else {
+            null
+        }
+        val parsedNumbers = normalizeChapterNumbers(rawNumbers, uris.size)
+        if (parsedNumbers.error != null) return bad(parsedNumbers.error)
         return ParseResult(
             request = BatchAppendRequest(
                 uris = uris,
                 bookTitle = bookTitle,
                 chapterTitles = parsedTitles.titles ?: List(uris.size) { null },
                 requestId = requestId,
+                chapterNumbers = parsedNumbers.numbers ?: List(uris.size) { null },
             ),
         )
     }

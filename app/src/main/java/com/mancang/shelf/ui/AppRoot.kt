@@ -49,6 +49,8 @@ sealed interface Screen {
     data object DataManage : Screen
     data object ReadingSettings : Screen
     data object AboutUpdate : Screen
+    /** 3.3：应用锁设置（开启 / 修改密码 / 关闭） */
+    data object AppLock : Screen
 
     /** 作者编辑页：comicId = null 表示新建漫画 */
     data class ComicEditor(val comicId: Long? = null) : Screen
@@ -98,6 +100,7 @@ fun ManCangRoot(
 
     val themeMode by prefs.themeMode.collectAsStateWithLifecycle()
     val mode by prefs.mode.collectAsStateWithLifecycle()
+    val appLockEnabled by container.appLock.enabled.collectAsStateWithLifecycle()
     val isAuthor = mode == AppMode.AUTHOR
     val darkTheme = when (themeMode) {
         1 -> false
@@ -297,6 +300,8 @@ fun ManCangRoot(
                 onOpenReadingSettings = { push(Screen.ReadingSettings) },
                 onOpenDataManage = { push(Screen.DataManage) },
                 onOpenAbout = { push(Screen.AboutUpdate) },
+                appLockEnabled = appLockEnabled,
+                onOpenAppLock = { push(Screen.AppLock) },
             )
 
             is Screen.Detail -> DetailScreen(
@@ -432,6 +437,8 @@ fun ManCangRoot(
             Screen.ReadingSettings -> ReadingSettingsScreen(prefs = prefs, onBack = { pop() })
 
             Screen.AboutUpdate -> AboutUpdateScreen(prefs = prefs, updateManager = updateManager, onBack = { pop() })
+
+            Screen.AppLock -> AppLockSettingsScreen(appLock = container.appLock, onBack = { pop() })
 
             is Screen.ComicEditor -> ComicEditorScreen(
                 comicId = current.comicId,

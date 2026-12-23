@@ -68,6 +68,8 @@ fun ProfileScreen(
     onOpenDataManage: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenReader: (comicId: Long, chapterId: Long) -> Unit,
+    appLockEnabled: Boolean = false,
+    onOpenAppLock: () -> Unit = {},
 ) {
     val history by repo.observeHistory().collectAsStateWithLifecycle(initialValue = emptyList())
     val updateState by updateManager.state.collectAsStateWithLifecycle()
@@ -201,6 +203,18 @@ fun ProfileScreen(
                         )
                     },
                     modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpenDataManage),
+                )
+            }
+            item(key = "entry-app-lock") {
+                ListItem(
+                    headlineContent = { Text("应用锁") },
+                    supportingContent = {
+                        Text(
+                            if (appLockEnabled) "已开启 · 从最近任务划掉（清后台）后重进需要密码"
+                            else "未开启 · 设置密码后，清后台重进需要解锁"
+                        )
+                    },
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpenAppLock),
                 )
             }
             item(key = "entry-about") {

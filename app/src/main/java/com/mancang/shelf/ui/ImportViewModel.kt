@@ -16,10 +16,13 @@ import com.mancang.shelf.data.ImportKind
 import com.mancang.shelf.data.ImportPlanInput
 import com.mancang.shelf.data.ImportProgress
 import com.mancang.shelf.data.LibraryRepository
+import com.mancang.shelf.data.PlacementSnapshotEntry
 import com.mancang.shelf.data.ScanChapter
 import com.mancang.shelf.data.ScanPage
 import com.mancang.shelf.data.ScanResult
 import com.mancang.shelf.data.TitleCandidate
+import com.mancang.shelf.util.BatchPlacement
+import com.mancang.shelf.util.ChapterNumbering
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,12 +46,17 @@ data class EditableChapter(
     val check: ChapterCheck? = null,
     /** 与现有章节内容完全相同仍然导入 */
     val forceImport: Boolean = false,
+    /** 3.3：批量追加时指定的目标章节序号（第几话位置，null = 追加到末尾） */
+    val targetNumber: Long? = null,
 ) {
     val validIncluded: List<Int>
         get() = pages.indices.filter { it in includedPages && pages[it].valid }.let { l -> if (reversed) l.reversed() else l }
 
     val effectiveCount: Int get() = pages.indices.count { it in includedPages && pages[it].valid }
 }
+
+/** 追加预览时目标作品已有章节的只读快照（用于按第几话位置插入的预览与校验）。 */
+data class ExistingChapter(val id: Long, val title: String, val sortOrder: Int)
 
 /** 预览页正在编辑的导入计划。 */
 data class ImportEditing(
@@ -70,6 +78,8 @@ data class ImportEditing(
     val estimatedBytes: Long,
     val freeBytes: Long,
     val isMancangBackup: Boolean,
+    /** 3.3：追加模式下目标作品的现有有效章节（预览阶段加载；新建模式为空） */
+    val existingChapters: List<ExistingChapter> = emptyList(),
 ) {
     val isAppend: Boolean get() = mode == ImportJob.MODE_APPEND
     val includedChapters: List<EditableChapter> get() = chapters.filter { it.included }
@@ -155,11 +165,22 @@ class ImportViewModel(
     /** 追加章节：一次选多个 ZIP / CBZ，合并成一个追加预览（单话散图包仍以包名作话名）。 */
     fun scanAppendZips(comicId: Long, uris: List<Uri>) = scanAppend(comicId) { importer.scanZipMultiple(uris) }
 
-    /** 外部批量追加接口 V2：多个压缩包 + 与 uris 等长的可选话名覆盖（单话包生效）。 */
-    fun scanAppendZipsWithTitles(comicId: Long, uris: List<Uri>, chapterTitles: List<String?>) =
-        scanAppend(comicId) { importer.scanZipMultiple(uris, chapterTitles) }
+    /** 外部批量追加接口 V2：多个压缩包 + 与 uris 等长的可选话名覆盖（单话包生效）+ 可选起始章节序号。 */
+    fun scanAppendZipsWithTitles(
+        comicId: Long,
+        uris: List<Uri>,
+        chapterTitles: List<String?>,
+        chapterNumbers: List<Long?>? = null,
+    ) = scanAppend(
+        comicId,
+        archiveNumbers = chapterNumbers?.takeIf { it.size == uris.size },
+    ) { importer.scanZipMultiple(uris, chapterTitles) }
 
-    private fun scanAppend(comicId: Long, block: suspend () -> ScanResult) {
+    private fun scanAppend(
+        comicId: Long,
+        archiveNumbers: List<Long?>? = null,
+        block: suspend () -> ScanResult,
+    ) {
         cancelWork(keepJob = false)
         discardPreviewScan()
         stage = Stage.Scanning("正在扫描并核对章节…")
@@ -168,7 +189,7 @@ class ImportViewModel(
             try {
                 val scan = block()
                 val targetTitle = withContext(Dispatchers.IO) { runCatching { repo.getComic(comicId)?.title }.getOrNull() }.orEmpty()
-                preparePreview(scan, ImportJob.MODE_APPEND, comicId, targetTitle)
+                preparePreview(scan, ImportJob.MODE_APPEND, comicId, targetTitle, archiveNumbers)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -179,18 +200,50 @@ class ImportViewModel(
 
     private fun scanError(e: Throwable): String = e.message?.takeIf { it.isNotBlank() } ?: "扫描失败：无法读取所选内容"
 
-    private suspend fun preparePreview(scan: ScanResult, mode: String, comicId: Long, targetTitle: String) {
+    private suspend fun preparePreview(
+        scan: ScanResult,
+        mode: String,
+        comicId: Long,
+        targetTitle: String,
+        archiveNumbers: List<Long?>? = null,
+    ) {
         checkJob?.cancel()
+        val existingChapters: List<ExistingChapter> = if (scan.fatal == null && mode == ImportJob.MODE_APPEND) {
+            withContext(Dispatchers.IO) {
+                runCatching { repo.listChapters(comicId) }.getOrElse { emptyList() }
+            }.map { ExistingChapter(it.id, it.title, it.sortOrder) }
+        } else emptyList()
         val checks: List<ChapterCheck> = if (scan.fatal == null && mode == ImportJob.MODE_APPEND) {
             runCatching { importer.analyzeAppend(scan, comicId, scan.chapters) }.getOrElse { scan.chapters.map { ChapterCheck() } }
         } else {
             scan.chapters.map { ChapterCheck() }
         }
+        // 3.3：外部 V2 传入的每个压缩包起始章节序号，按压缩包内章节顺序依次分配（单话包即该包所在位置）
+        val targetByChapter = HashMap<Int, Long>()
+        val archiveIssueNotes = ArrayList<String>()
+        if (mode == ImportJob.MODE_APPEND && archiveNumbers != null) {
+            val chapterIndicesByArchive = LinkedHashMap<Int, MutableList<Int>>()
+            scan.chapters.forEachIndexed { idx, ch ->
+                val ai = ch.pages.firstOrNull()?.archiveIndex ?: 0
+                chapterIndicesByArchive.getOrPut(ai) { ArrayList() }.add(idx)
+            }
+            for ((ai, chapterIndices) in chapterIndicesByArchive) {
+                val start = archiveNumbers.getOrNull(ai) ?: continue
+                if (start <= 0L) continue
+                chapterIndices.forEachIndexed { k, chapterIndex -> targetByChapter[chapterIndex] = start + k }
+                if (chapterIndices.size > 1) {
+                    archiveIssueNotes.add("第 ${ai + 1} 个压缩包包含 ${chapterIndices.size} 话，已从第${start}话起依次指定章节序号")
+                }
+            }
+        }
+        val style = BatchPlacement.styleFor(existingChapters.map { BatchPlacement.Existing(it.id, it.title) })
         val editChapters = scan.chapters.mapIndexed { i, ch ->
             val includedIdx = ch.pages.indices.filter { ch.pages[it].valid }.toSet()
+            val target = targetByChapter[i]?.takeIf { it > 0L }
+            val name = if (target != null) BatchPlacement.retitleForTarget(ch.name, target, style) else ch.name
             EditableChapter(
                 sourceIndex = i,
-                name = ch.name,
+                name = name,
                 pages = ch.pages,
                 includedPages = includedIdx,
                 reversed = false,
@@ -199,6 +252,7 @@ class ImportViewModel(
                 issues = ch.issues,
                 loose = ch.loose,
                 check = checks.getOrNull(i),
+                targetNumber = target,
             )
         }
         val candidates = if (scan.fatal == null && mode == ImportJob.MODE_NEW) {
@@ -218,12 +272,13 @@ class ImportViewModel(
             coverChoice = if (scan.coverCandidates.isNotEmpty()) 0 else -1,
             detailChoice = if (scan.detailCandidates.isNotEmpty()) 0 else -1,
             chapters = editChapters,
-            issues = scan.issues,
+            issues = (scan.issues + archiveIssueNotes).distinct(),
             titleCandidates = candidates,
             titleDecision = if (mode == ImportJob.MODE_APPEND) "" else if (candidates.isNotEmpty()) "" else "copy",
             estimatedBytes = bytes,
             freeBytes = free,
             isMancangBackup = scan.isMancangBackup,
+            existingChapters = existingChapters,
         )
         activeJobId = null
         stage = Stage.Preview(scan)
@@ -246,13 +301,21 @@ class ImportViewModel(
             retargetAppend(id, targetTitle)
             analyzeAppendChecks(id)
         } else if (d == "copy" && cur.isAppend) {
-            // 切回「另建新作品」：清空针对旧目标的查重标记与冲突状态
+            // 切回「另建新作品」：清空针对旧目标的查重标记、插入位置与旧目录快照
             updateEditing { e ->
                 e.copy(
                     mode = ImportJob.MODE_NEW,
                     comicId = 0L,
                     targetTitle = "",
-                    chapters = e.chapters.map { c -> c.copy(check = null, forceImport = false, issues = c.issues.filterNot { it.startsWith("与现有章节同名但内容不同") }) },
+                    existingChapters = emptyList(),
+                    chapters = e.chapters.map { c ->
+                        c.copy(
+                            check = null,
+                            forceImport = false,
+                            targetNumber = null,
+                            issues = c.issues.filterNot { it.startsWith("与现有章节同名但内容不同") },
+                        )
+                    },
                 )
             }
         }
@@ -263,10 +326,14 @@ class ImportViewModel(
         checkJob?.cancel()
         checkJob = viewModelScope.launch {
             val checks = runCatching { importer.analyzeAppend(scan, comicId, scan.chapters) }.getOrElse { scan.chapters.map { ChapterCheck() } }
+            val existing = withContext(Dispatchers.IO) {
+                runCatching { repo.listChapters(comicId) }.getOrElse { emptyList() }
+            }.map { ExistingChapter(it.id, it.title, it.sortOrder) }
             val cur = editing ?: return@launch
             if (!cur.isAppend || cur.comicId != comicId) return@launch
             editing = cur.copy(
                 chapters = cur.chapters.mapIndexed { i, c -> c.copy(check = checks.getOrNull(c.sourceIndex) ?: checks.getOrNull(i), forceImport = false) },
+                existingChapters = existing,
             )
         }
     }
@@ -286,7 +353,39 @@ class ImportViewModel(
     private fun recomputeBytes(e: ImportEditing): Long =
         e.chapters.filter { it.included }.sumOf { c -> c.validIncluded.sumOf { c.pages[it].size } }
 
-    fun renameChapter(index: Int, name: String) = updateChapter(index) { it.copy(name = name) }
+    fun renameChapter(index: Int, name: String) = updateChapter(index) { c ->
+        if (c.targetNumber != null) {
+            // 已指定位置的话：改了话名开头的序号就同步改目标位置；没写序号则保留目标号，由校验提示补全
+            val parsed = ChapterNumbering.numberOrNull(name)
+            c.copy(name = name, targetNumber = parsed ?: c.targetNumber)
+        } else {
+            c.copy(name = name)
+        }
+    }
+
+    /** 3.3：为某一话设置/清除插入位置（目标章节序号，null = 追加到末尾）；话名开头同步改成对应「第N话 / 第N章」。 */
+    fun setChapterTarget(index: Int, target: Long?) {
+        val e = editing ?: return
+        val style = BatchPlacement.styleFor(e.existingChapters.map { BatchPlacement.Existing(it.id, it.title) })
+        updateChapter(index) { c ->
+            if (target == null || target <= 0L) {
+                c.copy(targetNumber = null)
+            } else {
+                c.copy(targetNumber = target, name = BatchPlacement.retitleForTarget(c.name, target, style))
+            }
+        }
+    }
+
+    /** 3.3：按当前已有目录与各话指定位置，算出最终目录顺序、已有章节顺延与校验错误（跳过将被自动跳过的重复章节）。 */
+    fun placementPlan(e: ImportEditing): BatchPlacement.Plan? {
+        if (!e.isAppend) return null
+        val incoming = e.chapters.mapIndexedNotNull { i, c ->
+            if (!c.included) null
+            else if (c.check?.contentDuplicateOf != null && !c.forceImport) null
+            else BatchPlacement.Incoming(i, c.name.trim(), c.targetNumber)
+        }
+        return BatchPlacement.plan(e.existingChapters.map { BatchPlacement.Existing(it.id, it.title) }, incoming)
+    }
     fun toggleChapter(index: Int) = updateChapter(index) { it.copy(included = !it.included) }
     fun setChapterIncluded(index: Int, inc: Boolean) = updateChapter(index) { it.copy(included = inc) }
     fun toggleForceImport(index: Int) = updateChapter(index) { it.copy(forceImport = !it.forceImport) }
@@ -337,6 +436,8 @@ class ImportViewModel(
                     // 内容完全相同的章节会被自动跳过，不算错误
                 }
             }
+            // 3.3：指定第几话位置的最终目录校验（目标号重复、话名编号不一致、顺延后重号等）
+            placementPlan(e)?.errors?.forEach { if (it !in errs) errs.add(it) }
         }
         if (!e.hasSpace) errs.add("存储空间不足：预计需要 ${com.mancang.shelf.data.BackupManager.formatBytes(e.totalWriteBytes)}，可用 ${com.mancang.shelf.data.BackupManager.formatBytes(e.freeBytes)}")
         return errs
@@ -359,10 +460,15 @@ class ImportViewModel(
                         val p = c.pages[idx]
                         ImportJobPage(p.sourceId, p.name, p.ext, p.size, p.width, p.height, p.archiveIndex)
                     },
+                    targetNumber = c.targetNumber,
                 )
             }
         val cover = e.coverCandidates.getOrNull(e.coverChoice)
         val detail = e.detailCandidates.getOrNull(e.detailChoice)
+        val placementPlan = if (e.isAppend) placementPlan(e) else null
+        val placementSnapshot = if (e.isAppend && placementPlan?.hasTarget == true && placementPlan.errors.isEmpty()) {
+            e.existingChapters.map { PlacementSnapshotEntry(it.id, it.title, it.sortOrder) }
+        } else null
         return ImportPlanInput(
             mode = mode,
             comicId = e.comicId,
@@ -375,6 +481,7 @@ class ImportViewModel(
             detailExt = detail?.ext,
             chapters = chapters,
             preSkippedDuplicates = skippedByDuplicates,
+            placementSnapshot = placementSnapshot,
         )
     }
 
