@@ -159,6 +159,25 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+    <!--
+            3.5 外部「ZIP 一键定位导入」接口 V3 入口（标准启动实例）：
+            - 显式 ComponentName = com.mancang.shelf / com.mancang.shelf.ExternalOneClickImportActivity；
+            - 或 action = com.mancang.shelf.action.ONE_CLICK_IMPORT_V3 + setPackage("com.mancang.shelf")；
+            - 只接收 ClipData 中的 ZIP / CBZ content:// 文件，BOOK_TITLE 指定已有目标作品；按包名话号找空位插入，
+              冲突不覆盖、不顺延，不新建作品，不接收外部章节名 / 章节号，不静默写入。
+        -->
+        <activity
+            android:name=".ExternalOneClickImportActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|smallestScreenSize"
+            android:exported="true"
+            android:launchMode="standard"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="com.mancang.shelf.action.ONE_CLICK_IMPORT_V3" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>

@@ -108,11 +108,42 @@ class FullReaderLayoutTest {
 }
 
 class ReaderAutoScrollTest {
-    @Test fun speedsMatchSpec() {
-        assertEquals(50, ReaderAutoScroll.speedDpPerSec(0))
-        assertEquals(100, ReaderAutoScroll.speedDpPerSec(1))
-        assertEquals(160, ReaderAutoScroll.speedDpPerSec(2))
-        assertEquals(1, ReaderAutoScroll.DEFAULT_SPEED_INDEX)
+    @Test fun speedIsCustomizableUpToOneThousandWithStandardDefault() {
+        assertEquals(1, ReaderAutoScroll.MIN_SPEED_DP_PER_SEC)
+        assertEquals(1000, ReaderAutoScroll.MAX_SPEED_DP_PER_SEC)
+        assertEquals(100, ReaderAutoScroll.DEFAULT_SPEED_DP_PER_SEC)
+        assertEquals(1, ReaderAutoScroll.coerceSpeed(0))
+        assertEquals(1, ReaderAutoScroll.coerceSpeed(-5))
+        assertEquals(1000, ReaderAutoScroll.coerceSpeed(1000))
+        assertEquals(1000, ReaderAutoScroll.coerceSpeed(1001))
+        assertEquals(1000, ReaderAutoScroll.coerceSpeed(Int.MAX_VALUE))
+        assertEquals(777, ReaderAutoScroll.coerceSpeed(777))
+        assertEquals(1000, ReaderAutoScroll.PRESET_SPEEDS.last())
+        assertTrue(ReaderAutoScroll.PRESET_SPEEDS.all { it in 1..1000 })
+        assertEquals("100 dp/s", ReaderAutoScroll.speedLabel(100))
+        assertEquals("1000 dp/s", ReaderAutoScroll.speedLabel(1000))
+        assertEquals("1000 dp/s", ReaderAutoScroll.speedLabel(5000))
+    }
+
+    @Test fun legacySpeedIndexesMigrateToDpPerSec() {
+        assertEquals(50, ReaderAutoScroll.legacySpeedDpPerSec(0))
+        assertEquals(100, ReaderAutoScroll.legacySpeedDpPerSec(1))
+        assertEquals(160, ReaderAutoScroll.legacySpeedDpPerSec(2))
+        assertEquals(100, ReaderAutoScroll.legacySpeedDpPerSec(99))
+    }
+
+    @Test fun customSpeedUpToMaxIsAppliedAndHigherValuesAreCapped() {
+        // 1000 dp/s @1x 密度、100ms（单帧上限）：100px
+        val fast = ReaderAutoScroll.advance(0.0, 100, 1000, 1f)
+        assertEquals(100, fast.pixels)
+        // 传入超过 1000 仍按 1000 封顶，避免越界速度
+        assertEquals(100, ReaderAutoScroll.advance(0.0, 100, 5000, 1f).pixels)
+        // 自定义非预设值 250 dp/s @2x 密度、16ms = 8px
+        val custom = ReaderAutoScroll.advance(0.0, 16, 250, 2f)
+        assertEquals(8, custom.pixels)
+        assertEquals(0.0, custom.remainderPx, 1e-6)
+        // 0 / 负数速度不滚动
+        assertEquals(0, ReaderAutoScroll.advance(0.0, 16, 0, 1f).pixels)
     }
 
     @Test fun advanceUsesElapsedTimeDensityAndCarriesSubPixelRemainder() {

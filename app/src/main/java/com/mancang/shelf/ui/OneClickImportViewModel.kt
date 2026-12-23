@@ -424,6 +424,30 @@ class OneClickImportViewModel(
         }
     }
 
+    /**
+     * 3.5 外部 V3：预览里所有剩余候选都与现有章节内容完全相同（无可写入项且无待处理冲突）时，
+     * 由用户点「完成（全部重复）」直接给出 Done（skippedDuplicates = 重复数），不创建空任务；
+     * 应用内入口不使用该按钮（仍由返回离开）。
+     */
+    fun completeAllDuplicates(): Boolean {
+        val p = (stage as? OneClickStage.Preview)?.preview ?: return false
+        if (workJob?.isActive == true) return false
+        if (p.actionNeededCount != 0 || p.plan.errors.isNotEmpty() || p.workingCount != 0 || p.skippedDuplicateCount <= 0) return false
+        val result = ImportCommitResult(
+            comicId = p.targetComicId,
+            newChapters = 0,
+            newPages = 0,
+            skippedDuplicates = p.skippedDuplicateCount,
+            notes = listOf(
+                "已按 ZIP 一键定位核对《${p.targetTitle}》（所选章节无新增）",
+                "本次没有新增章节：所选章节均与现有章节内容完全相同，已全部跳过",
+            ),
+        )
+        resetInternal(discardScan = true)
+        stage = OneClickStage.Done(result)
+        return true
+    }
+
     private suspend fun runJob(jobId: String) {
         try {
             importer.stageJob(jobId) { prog ->

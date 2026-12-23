@@ -4,8 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,21 +17,27 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -78,7 +86,7 @@ import kotlin.math.roundToInt
  * 3.4 全集连续阅读与自动播放（独立 FullReaderScreen，不影响普通单话 ReaderScreen）：
  *  - 按 sortOrder（相同再 id）把全部有效非空章节的有效页首尾直接相接：无话末卡片 / 下一章按钮 / 分隔线 / 额外空白，相邻项 0px；
  *  - 默认从第一话第一张开始；有阅读记录时顶部提供「继续上次」；单纯打开直接返回不写进度；
- *  - 底部紧凑播放条始终显示：播放/暂停、当前章节、「第 x/y 张 · 全 N 张」、速度（慢 50 / 标准 100 / 快 160 dp/s，存偏好）；
+ *  - 底部紧凑播放条始终显示：播放/暂停、当前章节、「第 x/y 张 · 全 N 张」、速度（3.5 起可自定义 1～1000 dp/s，默认 100 dp/s，存偏好）；
  *  - 自动播放只做固定速度向下滚动：逐帧按真实经过时间并截断单帧上限、保留不足 1px 余量；拖动立即暂停；到末尾自动停止并提示「已到全集末尾」；
  *  - 离开页面 / 切后台 / 锁屏 / 宽度变化立即暂停并保存位置；图片加载失败暂停在原位等待重试；
  *  - 阅读进度按所属章节写回原 progress / chapter_read_state：仅当前章节实际进入视口后记阅读中，连续读到话末且末页加载成功才记已读；跳过的中间章不补记。
@@ -93,7 +101,7 @@ fun FullReaderScreen(
     val prefs = repo.prefs
     val bgValue by prefs.readerBackground.collectAsStateWithLifecycle()
     val bgColor = readerBgColor(bgValue)
-    val speedIndex by prefs.autoReadSpeed.collectAsStateWithLifecycle()
+    val speedDpPerSec by prefs.autoReadSpeed.collectAsStateWithLifecycle()
     val progress by repo.observeProgress(comicId).collectAsStateWithLifecycle(initialValue = null)
     val density = LocalDensity.current
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
@@ -144,7 +152,7 @@ fun FullReaderScreen(
             imageStore = imageStore,
             prefs = prefs,
             bgColor = bgColor,
-            speedIndex = speedIndex,
+            speedDpPerSec = speedDpPerSec,
             screenWidthPx = screenWidthPx,
             progress = progress,
             onBack = onBack,
@@ -161,7 +169,7 @@ private fun FullReaderContent(
     imageStore: com.mancang.shelf.data.ImageStore,
     prefs: UserPreferences,
     bgColor: Color,
-    speedIndex: Int,
+    speedDpPerSec: Int,
     screenWidthPx: Int,
     progress: com.mancang.shelf.data.ProgressEntity?,
     onBack: () -> Unit,
@@ -173,7 +181,7 @@ private fun FullReaderContent(
     var viewportPx by remember { mutableStateOf(0) }
     var autoPlaying by remember { mutableStateOf(false) }
     var interacted by remember { mutableStateOf(false) }
-    var showSpeedMenu by remember { mutableStateOf(false) }
+    var showSpeedDialog by remember { mutableStateOf(false) }
     val lastPageStates = remember { mutableStateMapOf<Long, PageLoadState>() }
     // 每个可见列表项（含非末页、长图分区）的加载状态：播放遇到失败页立即暂停
     val pageStatesByKey = remember { mutableStateMapOf<String, PageLoadState>() }
@@ -276,7 +284,7 @@ private fun FullReaderContent(
     }
 
     // 自动滚动循环：固定速度向下，逐帧按真实经过时间并截断单帧上限、保留不足 1px 余量；到最后一张底部停止不循环
-    LaunchedEffect(autoPlaying, speedIndex, layout, screenWidthPx) {
+    LaunchedEffect(autoPlaying, speedDpPerSec, layout, screenWidthPx) {
         if (!autoPlaying) return@LaunchedEffect
         var lastFrame = 0L
         var remainder = 0.0
@@ -288,7 +296,7 @@ private fun FullReaderContent(
             }
             val elapsedMs = (now - lastFrame) / 1_000_000L
             lastFrame = now
-            val adv = ReaderAutoScroll.advance(remainder, elapsedMs, ReaderAutoScroll.speedDpPerSec(speedIndex), density.density)
+            val adv = ReaderAutoScroll.advance(remainder, elapsedMs, speedDpPerSec, density.density)
             remainder = adv.remainderPx
             if (adv.pixels > 0) {
                 if (!listState.canScrollForward) {
@@ -454,24 +462,8 @@ private fun FullReaderContent(
                         Text("已到全集末尾", color = Color(0xFFFFB74D), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 4.dp))
                     }
                     Box {
-                        TextButton(onClick = { showSpeedMenu = true }) {
-                            Text("速度：" + ReaderAutoScroll.speedLabel(speedIndex), color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                        }
-                        DropdownMenu(expanded = showSpeedMenu, onDismissRequest = { showSpeedMenu = false }) {
-                            for (i in 0 until ReaderAutoScroll.SPEED_COUNT) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            ReaderAutoScroll.speedLabel(i) + if (i == speedIndex) "  ✓" else "",
-                                            fontWeight = if (i == speedIndex) FontWeight.SemiBold else FontWeight.Normal,
-                                        )
-                                    },
-                                    onClick = {
-                                        prefs.setAutoReadSpeed(i)
-                                        showSpeedMenu = false
-                                    },
-                                )
-                            }
+                        TextButton(onClick = { showSpeedDialog = true }) {
+                            Text("速度：" + ReaderAutoScroll.speedLabel(speedDpPerSec), color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
                 }
@@ -505,4 +497,84 @@ private fun FullReaderContent(
             }
         }
     }
+    if (showSpeedDialog) {
+        SpeedDialog(
+            current = speedDpPerSec,
+            onDismiss = { showSpeedDialog = false },
+            onConfirm = {
+                prefs.setAutoReadSpeed(it)
+                showSpeedDialog = false
+            },
+        )
+    }
+}
+
+/** 3.5：自动播放速度设置对话框——可拖动滑杆、输入 1～1000 的任意整数（最高 1000 dp/s）或选择快捷预设。 */
+@Composable
+private fun SpeedDialog(
+    current: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    var text by remember(current) { mutableStateOf(current.toString()) }
+    val parsed = text.trim().toIntOrNull()
+    val valid = parsed != null && parsed in ReaderAutoScroll.MIN_SPEED_DP_PER_SEC..ReaderAutoScroll.MAX_SPEED_DP_PER_SEC
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("播放速度") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    "可自定义 ${ReaderAutoScroll.MIN_SPEED_DP_PER_SEC}～${ReaderAutoScroll.MAX_SPEED_DP_PER_SEC} dp/s（最高 1000），数值越大滚动越快。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { raw -> text = raw.filter { it.isDigit() }.take(4) },
+                    label = { Text("速度（dp/s）") },
+                    singleLine = true,
+                    isError = !valid,
+                    supportingText = {
+                        Text(if (valid) "当前设置：$parsed dp/s" else "请输入 1～1000 的整数")
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Slider(
+                    value = (parsed?.takeIf { valid } ?: current).toFloat().coerceIn(
+                        ReaderAutoScroll.MIN_SPEED_DP_PER_SEC.toFloat(),
+                        ReaderAutoScroll.MAX_SPEED_DP_PER_SEC.toFloat(),
+                    ),
+                    onValueChange = { v -> text = v.roundToInt().coerceIn(ReaderAutoScroll.MIN_SPEED_DP_PER_SEC, ReaderAutoScroll.MAX_SPEED_DP_PER_SEC).toString() },
+                    valueRange = ReaderAutoScroll.MIN_SPEED_DP_PER_SEC.toFloat()..ReaderAutoScroll.MAX_SPEED_DP_PER_SEC.toFloat(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text("快捷预设", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(ReaderAutoScroll.PRESET_SPEEDS) { preset ->
+                        val selected = valid && parsed == preset
+                        OutlinedButton(
+                            onClick = { text = preset.toString() },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        ) {
+                            Text("$preset" + if (selected) " ✓" else "", maxLines = 1)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { parsed?.takeIf { valid }?.let { onConfirm(it) } },
+                enabled = valid,
+            ) { Text("确定") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
 }

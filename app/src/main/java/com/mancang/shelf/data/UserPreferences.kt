@@ -62,13 +62,27 @@ class UserPreferences(context: Context) : UpdateStorage {
         _readerStartImmersive.value = value
     }
 
-    /** 3.4：全集自动播放速度档位：0 慢 50 / 1 标准 100 / 2 快 160 dp/s（默认标准） */
-    private val _autoReadSpeed = MutableStateFlow(prefs.getInt(KEY_AUTO_READ_SPEED, 1).coerceIn(0, 2))
+    /**
+     * 3.4：全集自动播放速度；3.5 起改为自定义 dp/s（1～1000，最高 1000，默认 100）。
+     * 旧版 KEY_AUTO_READ_SPEED 存的是 0/1/2 档位索引：没有新键时迁移为 50/100/160 dp/s。
+     */
+    private val _autoReadSpeed = MutableStateFlow(loadAutoReadSpeed())
     val autoReadSpeed: StateFlow<Int> = _autoReadSpeed.asStateFlow()
-    fun setAutoReadSpeed(value: Int) {
-        val v = value.coerceIn(0, 2)
-        prefs.edit().putInt(KEY_AUTO_READ_SPEED, v).apply()
+    fun setAutoReadSpeed(dpPerSec: Int) {
+        val v = com.mancang.shelf.util.ReaderAutoScroll.coerceSpeed(dpPerSec)
+        prefs.edit().putInt(KEY_AUTO_READ_SPEED_DPS, v).apply()
         _autoReadSpeed.value = v
+    }
+    private fun loadAutoReadSpeed(): Int {
+        if (prefs.contains(KEY_AUTO_READ_SPEED_DPS)) {
+            return com.mancang.shelf.util.ReaderAutoScroll.coerceSpeed(
+                prefs.getInt(KEY_AUTO_READ_SPEED_DPS, com.mancang.shelf.util.ReaderAutoScroll.DEFAULT_SPEED_DP_PER_SEC),
+            )
+        }
+        if (prefs.contains(KEY_AUTO_READ_SPEED)) {
+            return com.mancang.shelf.util.ReaderAutoScroll.legacySpeedDpPerSec(prefs.getInt(KEY_AUTO_READ_SPEED, 1))
+        }
+        return com.mancang.shelf.util.ReaderAutoScroll.DEFAULT_SPEED_DP_PER_SEC
     }
 
     private val _updateAuto = MutableStateFlow(prefs.getBoolean(KEY_UPDATE_AUTO, false))
@@ -202,7 +216,10 @@ class UserPreferences(context: Context) : UpdateStorage {
         const val KEY_APP_MODE = "app_mode"
         const val KEY_READER_BG = "reader_bg"
         const val KEY_READER_IMMERSIVE = "reader_immersive"
+        /** 3.4 旧版速度档位索引（0 慢 / 1 标准 / 2 快），仅用于 3.5 迁移读取 */
         const val KEY_AUTO_READ_SPEED = "reader_auto_speed"
+        /** 3.5 自定义自动播放速度（dp/s，1～1000） */
+        const val KEY_AUTO_READ_SPEED_DPS = "reader_auto_speed_dps"
         const val KEY_UPDATE_AUTO = "update_auto"
         const val KEY_LAST_UPDATE_CHECK = "update_last_check"
         const val KEY_UPDATE_LAST_TRY = "update_last_try"

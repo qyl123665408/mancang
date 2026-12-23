@@ -69,6 +69,8 @@ fun OneClickImportScreen(
     onOpenComic: (Long) -> Unit,
     onReselect: () -> Unit,
     onUseBatchAppend: (comicId: Long, uris: List<android.net.Uri>) -> Unit,
+    /** 3.5：外部接口 V3 模式——隐藏重新选择 / 改用批量追加等会偏离调用方请求的入口，只保留移除与导入 / 返回 */
+    externalMode: Boolean = false,
 ) {
     val stage = vm.stage
     BackHandler(enabled = stage !is OneClickStage.Working) { onBack() }
@@ -95,7 +97,15 @@ fun OneClickImportScreen(
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (stage) {
                 OneClickStage.Idle -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("请选择要导入的 ZIP / CBZ 压缩包", style = MaterialTheme.typography.bodyMedium)
+                    if (externalMode) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("当前没有进行中的一键定位导入", style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.height(12.dp))
+                            OutlinedButton(onClick = onBack) { Text("返回来源") }
+                        }
+                    } else {
+                        Text("请选择要导入的 ZIP / CBZ 压缩包", style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
                 is OneClickStage.SelectComic -> SelectComicContent(vm, repo, imageStore, stage.uris)
                 is OneClickStage.Scanning -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -105,7 +115,7 @@ fun OneClickImportScreen(
                         Text(stage.message, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                is OneClickStage.Preview -> PreviewContent(stage.preview, vm, onReselect, onUseBatchAppend)
+                is OneClickStage.Preview -> PreviewContent(stage.preview, vm, onReselect, onUseBatchAppend, externalMode = externalMode)
                 is OneClickStage.Working -> Column(
                     Modifier.fillMaxSize().padding(24.dp),
                     verticalArrangement = Arrangement.Center,
@@ -119,8 +129,8 @@ fun OneClickImportScreen(
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                 }
-                is OneClickStage.Done -> DoneContent(stage.result, onOpenComic, onBack)
-                is OneClickStage.Failed -> FailedContent(stage.message, stage.hasJob, vm, onReselect, onBack)
+                is OneClickStage.Done -> DoneContent(stage.result, onOpenComic, onBack, externalMode = externalMode)
+                is OneClickStage.Failed -> FailedContent(stage.message, stage.hasJob, vm, onReselect, onBack, externalMode = externalMode)
             }
         }
     }
@@ -179,6 +189,7 @@ private fun PreviewContent(
     vm: OneClickImportViewModel,
     onReselect: () -> Unit,
     onUseBatchAppend: (Long, List<android.net.Uri>) -> Unit,
+    externalMode: Boolean = false,
 ) {
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
@@ -204,7 +215,11 @@ private fun PreviewContent(
                 item(key = "action-banner") {
                     Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                         Text(
-                            "有 ${preview.actionNeededCount} 个压缩包需要处理：位置冲突、多话包或无法自动定位的项不会写入，请移除、重新选择压缩包，或改用批量追加章节。",
+                            if (externalMode) {
+                                "有 ${preview.actionNeededCount} 个压缩包需要处理：位置冲突、多话包或无法自动定位的项不会写入，请点「移除」排除这些压缩包，或返回来源取消本次请求。"
+                            } else {
+                                "有 ${preview.actionNeededCount} 个压缩包需要处理：位置冲突、多话包或无法自动定位的项不会写入，请移除、重新选择压缩包，或改用批量追加章节。"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.padding(12.dp),
@@ -212,8 +227,12 @@ private fun PreviewContent(
                     }
                 }
             }
-            preview.notes.forEachIndexed { idx, note ->
+            preview.notes.forEachIndexed { idx, rawNote ->
                 item(key = "note-$idx") {
+                    val note = if (externalMode) {
+                        rawNote.replace("；需要指定位置请改用「批量追加章节」。", "。")
+                            .replace("需要指定位置请改用「批量追加章节」。", "")
+                    } else rawNote
                     Text(
                         "· $note",
                         style = MaterialTheme.typography.labelSmall,
@@ -228,7 +247,7 @@ private fun PreviewContent(
                 }
             }
             items(preview.rows, key = { "row-${it.key}" }) { row ->
-                OneClickRowCard(row, preview, vm, onReselect, onUseBatchAppend)
+                OneClickRowCard(row, preview, vm, onReselect, onUseBatchAppend, externalMode = externalMode)
                 Spacer(Modifier.height(8.dp))
             }
             item(key = "final-title") {
@@ -251,19 +270,37 @@ private fun PreviewContent(
             item(key = "bottom-space") { Spacer(Modifier.height(16.dp)) }
         }
         Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
-            Row(
-                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedButton(onClick = onReselect, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text("重新选择", maxLines = 1) }
-                OutlinedButton(onClick = { onUseBatchAppend(preview.targetComicId, preview.uris) }, modifier = Modifier.weight(1.2f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text("改用批量追加", maxLines = 1) }
-                Button(
-                    onClick = { vm.startImport() },
-                    enabled = preview.canImport && preview.workingCount > 0,
-                    modifier = Modifier.weight(1.1f),
-                    contentPadding = PaddingValues(horizontal = 6.dp),
-                ) { Text("导入 ${preview.workingCount} 话", maxLines = 1) }
+            if (externalMode) {
+                val allDuplicates = preview.actionNeededCount == 0 && preview.plan.errors.isEmpty() &&
+                    preview.workingCount == 0 && preview.skippedDuplicateCount > 0
+                val rowModifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)
+                if (allDuplicates) {
+                    Button(
+                        onClick = { vm.completeAllDuplicates() },
+                        modifier = rowModifier,
+                    ) { Text("完成（全部重复 ${preview.skippedDuplicateCount} 项）", maxLines = 1) }
+                } else {
+                    Button(
+                        onClick = { vm.startImport() },
+                        enabled = preview.canImport && preview.workingCount > 0,
+                        modifier = rowModifier,
+                    ) { Text(if (preview.workingCount > 0) "导入 ${preview.workingCount} 话" else "没有可导入的章节", maxLines = 1) }
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(onClick = onReselect, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text("重新选择", maxLines = 1) }
+                    OutlinedButton(onClick = { onUseBatchAppend(preview.targetComicId, preview.uris) }, modifier = Modifier.weight(1.2f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text("改用批量追加", maxLines = 1) }
+                    Button(
+                        onClick = { vm.startImport() },
+                        enabled = preview.canImport && preview.workingCount > 0,
+                        modifier = Modifier.weight(1.1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) { Text("导入 ${preview.workingCount} 话", maxLines = 1) }
+                }
             }
         }
     }
@@ -276,6 +313,7 @@ private fun OneClickRowCard(
     vm: OneClickImportViewModel,
     onReselect: () -> Unit,
     onUseBatchAppend: (Long, List<android.net.Uri>) -> Unit,
+    externalMode: Boolean = false,
 ) {
     val borderColor = when {
         row.needsAction -> MaterialTheme.colorScheme.error
@@ -327,8 +365,10 @@ private fun OneClickRowCard(
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { vm.removeItem(row.key) }) { Text("移除") }
-                        TextButton(onClick = onReselect) { Text("重新选择压缩包") }
-                        TextButton(onClick = { onUseBatchAppend(preview.targetComicId, preview.uris) }) { Text("改用批量追加", maxLines = 1) }
+                        if (!externalMode) {
+                            TextButton(onClick = onReselect) { Text("重新选择压缩包") }
+                            TextButton(onClick = { onUseBatchAppend(preview.targetComicId, preview.uris) }) { Text("改用批量追加", maxLines = 1) }
+                        }
                     }
                 }
                 row.blockedReason != null -> {
@@ -336,8 +376,10 @@ private fun OneClickRowCard(
                     Text(row.blockedReason, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { vm.removeItem(row.key) }) { Text("移除") }
-                        TextButton(onClick = onReselect) { Text("重新选择压缩包") }
-                        TextButton(onClick = { onUseBatchAppend(preview.targetComicId, preview.uris) }) { Text("改用批量追加", maxLines = 1) }
+                        if (!externalMode) {
+                            TextButton(onClick = onReselect) { Text("重新选择压缩包") }
+                            TextButton(onClick = { onUseBatchAppend(preview.targetComicId, preview.uris) }) { Text("改用批量追加", maxLines = 1) }
+                        }
                     }
                 }
                 row.contentDuplicateOf != null -> {
@@ -363,7 +405,7 @@ private fun OneClickRowCard(
 }
 
 @Composable
-private fun DoneContent(result: com.mancang.shelf.data.ImportCommitResult, onOpenComic: (Long) -> Unit, onBack: () -> Unit) {
+private fun DoneContent(result: com.mancang.shelf.data.ImportCommitResult, onOpenComic: (Long) -> Unit, onBack: () -> Unit, externalMode: Boolean = false) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text("导入完成", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
@@ -380,7 +422,7 @@ private fun DoneContent(result: com.mancang.shelf.data.ImportCommitResult, onOpe
             Button(onClick = { onOpenComic(result.comicId) }, modifier = Modifier.fillMaxWidth()) { Text("查看作品") }
             Spacer(Modifier.height(8.dp))
         }
-        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("返回") }
+        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text(if (externalMode) "返回来源" else "返回") }
     }
 }
 
@@ -391,6 +433,7 @@ private fun FailedContent(
     vm: OneClickImportViewModel,
     onReselect: () -> Unit,
     onBack: () -> Unit,
+    externalMode: Boolean = false,
 ) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text("导入未完成", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
@@ -400,12 +443,15 @@ private fun FailedContent(
         if (hasJob) {
             Button(onClick = { vm.continueActiveJob() }, modifier = Modifier.fillMaxWidth()) { Text("继续导入") }
             Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { vm.discardActiveJob() }, modifier = Modifier.fillMaxWidth()) { Text("丢弃任务") }
+            OutlinedButton(
+                onClick = { vm.discardActiveJob() },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("丢弃任务") }
             Spacer(Modifier.height(8.dp))
-        } else {
+        } else if (!externalMode) {
             OutlinedButton(onClick = onReselect, modifier = Modifier.fillMaxWidth()) { Text("重新选择压缩包") }
             Spacer(Modifier.height(8.dp))
         }
-        TextButton(onClick = onBack) { Text("返回") }
+        TextButton(onClick = onBack) { Text(if (externalMode) "返回来源" else "返回") }
     }
 }
