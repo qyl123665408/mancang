@@ -550,6 +550,15 @@ $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools
 
 ---
 
+## v3.4.0 发布核对（2026-12-23）
+
+- **源码推送**：`main` 提交 `dcb90f3397341b4bd66e804d9aad5a12579ae6d9`（Git Data API 共 139 个 blob：45 个上传、94 个复用；远端树 139 个 blob，大小 / 存在性 0 mismatch，无多余远端文件）包含 v3.4.0 源码、R8 规则、内置模型 `efficientdet_lite0_int8.tflite`、测试、全部文档、`release/mancang-v3.4.0.apk`、10 行 `release/SHA256SUMS.txt` 与 Pages 静态页；提交页 <https://github.com/qyl123665408/mancang/commit/dcb90f3397341b4bd66e804d9aad5a12579ae6d9>。
+- **GitHub Release**：Release id `494145261`，tag `v3.4.0`，标题「漫藏 v3.4.0 · ZIP 一键定位、人物优先缩略图与全集连续阅读」，`draft=false` / `prerelease=false`，`created_at=2026-12-23T06:53:27Z` / `published_at=2026-12-23T06:54:41Z`，目标提交 `dcb90f3397341b4bd66e804d9aad5a12579ae6d9`，<https://github.com/qyl123665408/mancang/releases/tag/v3.4.0>；`/releases/latest` 已指向 v3.4.0（此前为 v3.3.0 id `494042213`）。
+- **Release 附件**：`mancang-v3.4.0.apk`（asset id `926357094`，30,141,818 字节，digest `sha256:3736bce6ed941dd4aeb78ae09977efec641447c2d3ac234c80196fab40340880`）、`SHA256SUMS.txt`（asset id `926363326`，860 字节，10 行，SHA-256 `779d88748d10e34d1bad6e4d8733fb23ddaa099e05b9903e2874a65b0155876e`）；APK 直链 `https://github.com/qyl123665408/mancang/releases/download/v3.4.0/mancang-v3.4.0.apk` 实际回下载大小 30,141,818 字节、SHA-256 与本地一致；`SHA256SUMS.txt` 回下载大小 860 字节、SHA-256 与本地一致。
+- **GitHub Pages**：Release 发布的自动运行 `51270500043` 在下载步骤失败（`release: published` 在 30 MB APK 上传完成前触发，`curl` 拉附件返回 404）；附件上传完成后手动 `workflow_dispatch` 运行 `51270905098` 成功（build job `158375217639`、deploy job `158375419646` 均 success）；线上 `https://qyl123665408.github.io/mancang/version.json` 已是 `schemaVersion=1 / packageName=com.mancang.shelf / channel=stable / versionName=3.4.0 / versionCode=10 / tag=v3.4.0 / publishedAt=2026-12-23T06:54:41Z`（HTTP 200、`application/json; charset=utf-8`、4165 字节、`Last-Modified: Wed, 23 Dec 2026 06:57:57 GMT`、`ETag: W/"6b2b70f5-1045"`，notes 截断 2000 字符）；站点首页 `https://qyl123665408.github.io/mancang/` HTTP 200（7754 字节、`Last-Modified: Wed, 23 Dec 2026 06:57:55 GMT`、`ETag: W/"6b2b70f3-1e4a"`，已含 v3.4.0 条目与隐私说明）。后续仅文档核对提交不改变 Pages 站点内容。
+- **真机在线核对说明**：v3.4.0 未在平板重走应用内「检查更新」UI 路径（更新检查代码自 v3.1.0 起未改；v3.4.0 的线上清单字段由 Pages 工作流与 `generate_version.py verify-latest` 校验通过，且 `version.json` 回读为 3.4.0 / 10）。
+- **本地文档**：[`README.md`](README.md)、[`代码说明与功能文档.md`](代码说明与功能文档.md)（第 16 章）、[`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md)、[`site/index.html`](site/index.html) 均为 v3.4.0 最终内容。
+
 ## v3.3.0 发布核对（2026-12-23）
 
 - **源码推送**：`main` 提交 `1d7ad1a719adc3afa8986dab157d3bc4d4b1fe2b`（Git Data API 共 122 个 blob：新增/变更 36 个上传、86 个复用；远端树 122 个 blob，大小 / 存在性 0 mismatch、无多余远端文件）包含 v3.3.0 源码、测试、全部文档、`release/mancang-v3.3.0.apk`、9 行 `release/SHA256SUMS.txt` 与 Pages 静态页；提交页 <https://github.com/qyl123665408/mancang/commit/1d7ad1a719adc3afa8986dab157d3bc4d4b1fe2b>。
