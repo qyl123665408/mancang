@@ -491,6 +491,15 @@ $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools
 
 ---
 
+## v3.3.0 发布核对（2026-12-23）
+
+- **源码推送**：`main` 提交 `1d7ad1a719adc3afa8986dab157d3bc4d4b1fe2b`（Git Data API 共 122 个 blob：新增/变更 36 个上传、86 个复用；远端树 122 个 blob，大小 / 存在性 0 mismatch、无多余远端文件）包含 v3.3.0 源码、测试、全部文档、`release/mancang-v3.3.0.apk`、9 行 `release/SHA256SUMS.txt` 与 Pages 静态页；提交页 <https://github.com/qyl123665408/mancang/commit/1d7ad1a719adc3afa8986dab157d3bc4d4b1fe2b>。
+- **GitHub Release**：Release id `494042213`，tag `v3.3.0`，标题「漫藏 v3.3.0 · 批量追加指定第几话与应用锁」，`draft=false` / `prerelease=false`，`created_at=2026-12-23T05:06:13Z` / `published_at=2026-12-23T05:07:14Z`，目标提交 `1d7ad1a719adc3afa8986dab157d3bc4d4b1fe2b`，<https://github.com/qyl123665408/mancang/releases/tag/v3.3.0>；`/releases/latest` 已指向 v3.3.0（此前为 v3.2.0 id `493021897`）。
+- **Release 附件**：`mancang-v3.3.0.apk`（asset id `925905379`，2,426,014 字节）、`SHA256SUMS.txt`（asset id `925905679`，774 字节，9 行）；APK 直链 `https://github.com/qyl123665408/mancang/releases/download/v3.3.0/mancang-v3.3.0.apk` 实际回下载大小 2,426,014 字节、SHA-256 `05ab19e2ca9471d860b6786e1564a18f8e584631ba1b4ca5a71eaa4fbca168db` 与本地一致；`SHA256SUMS.txt` 回下载大小 774 字节、SHA-256 `1c82d7b037c872bbd3ee499e8f4320da0ef11551ac054fd6c4a491ada0e1b168` 与本地一致。
+- **GitHub Pages**：Release 触发的 `publish-version.yml` run `51253146410` 成功（build job `158317135161`、deploy job `158317278772` 均 success）；线上 `https://qyl123665408.github.io/mancang/version.json` 已是 `schemaVersion=1 / packageName=com.mancang.shelf / channel=stable / versionName=3.3.0 / versionCode=9 / tag=v3.3.0 / publishedAt=2026-12-23T05:07:14Z`（HTTP 200、`application/json; charset=utf-8`、4078 字节、`Last-Modified: Wed, 23 Dec 2026 05:07:49 GMT`、ETag `"6b2b5725-fee"`，notes 截断 2000 字符）；站点首页 `https://qyl123665408.github.io/mancang/` HTTP 200（6687 字节、`Last-Modified: Wed, 23 Dec 2026 05:07:47 GMT`、ETag `"6b2b5723-1a1f"`，已含 V2 `CHAPTER_NUMBERS` 与应用锁条目）。后续仅文档核对提交不改变 Pages 站点内容。
+- **真机在线核对说明**：v3.3.0 未在平板重走应用内「检查更新」UI 路径（更新检查代码自 v3.1.0 起未改；v3.1.0 已实测双渠道在线检查，v3.3.0 的线上清单字段由 Pages 工作流与 `generate_version.py verify-latest` 校验通过）。
+- **本地文档**：[`README.md`](README.md)、[`代码说明与功能文档.md`](代码说明与功能文档.md)（第 15 章）、[`docs/漫藏批量追加章节接口V2对接说明.md`](docs/漫藏批量追加章节接口V2对接说明.md)（含 3.5 `CHAPTER_NUMBERS`）、[`docs/漫藏V1接口对接说明.md`](docs/漫藏V1接口对接说明.md)、[`docs/漫藏多话与多ZIP导入对接说明.md`](docs/漫藏多话与多ZIP导入对接说明.md) 均为 v3.3.0 最终内容。
+
 ## v3.2.0 发布核对（2026-12-22）
 
 - **源码推送**：`main` 提交 `435606d9ed96a5268377af800c1cf5297d5a0699`（Git Data API 共 113 个 blob，无额外远端文件、大小 / 存在性 0 mismatch）包含 v3.2.0 源码、测试、全部文档、`release/mancang-v3.2.0.apk`、8 行 `release/SHA256SUMS.txt` 与 Pages 静态页；提交页 <https://github.com/qyl123665408/mancang/commit/435606d9ed96a5268377af800c1cf5297d5a0699>。
