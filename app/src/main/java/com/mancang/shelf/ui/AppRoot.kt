@@ -59,6 +59,8 @@ sealed interface Screen {
 
     /** 2.1：章节封面设置页（仅作者） */
     data class ChapterCover(val chapterId: Long) : Screen
+    /** v3.52：批量设置章节缩略图（多选图片 / 缩略图 ZIP，仅作者） */
+    data class BatchChapterCover(val comicId: Long) : Screen
 
     /** 2.1：批量导入预览 / 进度页（仅作者） */
     data object Import : Screen
@@ -83,7 +85,7 @@ private data class InternalImportRequest(
  * 不展示备份 / 恢复 / 回收站 / 清理入口（备份与仓库层同样有作者守卫）。
  */
 private fun Screen.authorOnly(): Boolean = when (this) {
-    is Screen.Editor, is Screen.EditPreview, is Screen.ComicEditor, Screen.Trash, is Screen.ChapterCover, Screen.Import, Screen.OneClickImport, Screen.InternalImport -> true
+    is Screen.Editor, is Screen.EditPreview, is Screen.ComicEditor, Screen.Trash, is Screen.ChapterCover, is Screen.BatchChapterCover, Screen.Import, Screen.OneClickImport, Screen.InternalImport -> true
     else -> false
 }
 
@@ -341,6 +343,7 @@ fun ManCangRoot(
                 onOpenFullReader = { comicId -> push(Screen.FullReader(comicId)) },
                 onOpenChapter = { push(Screen.Editor(it)) },
                 onOpenChapterCover = { push(Screen.ChapterCover(it)) },
+                onOpenBatchChapterCover = { push(Screen.BatchChapterCover(it)) },
                 onAppendFolder = { comicId ->
                     appendComicId = comicId
                     folderPicker.launch(null)
@@ -390,6 +393,12 @@ fun ManCangRoot(
                 repo = repo,
                 imageStore = imageStore,
                 autoThumbs = container.chapterAutoThumb,
+                onBack = { pop() },
+            )
+
+            is Screen.BatchChapterCover -> BatchChapterCoverScreen(
+                comicId = current.comicId,
+                repo = repo,
                 onBack = { pop() },
             )
 

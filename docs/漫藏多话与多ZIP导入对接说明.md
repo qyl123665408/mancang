@@ -1,8 +1,8 @@
 # 漫藏多话与多 ZIP 导入对接说明
 
-适用版本为漫藏 Android 3.1.0 及以上（当前 v3.51，versionCode 13，包名 `com.mancang.shelf`）。供提供漫画图片、ZIP 或 CBZ 的软件开发者使用。
+适用版本为漫藏 Android 3.1.0 及以上（当前 v3.52，versionCode 14，包名 `com.mancang.shelf`）。供提供漫画图片、ZIP 或 CBZ 的软件开发者使用。
 
-**一次只选一本漫画，章节可以多选。** 漫藏应用内支持一批导入多话。给已有漫画追加时，可以一次选择多个 ZIP / CBZ。外部分享和 [漫藏 V1 单话接口](./漫藏V1接口对接说明.md) 每次只接收一话；从 **v3.2.0** 起，其他软件可调用 [批量追加章节接口 V2](./漫藏批量追加章节接口V2对接说明.md)，一次提交 1～200 个 ZIP/CBZ 追加到同一本已有作品（可用 `CHAPTER_NUMBERS` 逐包指定第几话并按原协议顺延，V3 则按包名话号找空位插入、不覆盖不顺延）；**v3.51** 起 V2 / V3 共用统一 `SELECT_BOOK` 规则，并支持在外部预览页「更换目标作品」。
+**一次只选一本漫画，章节可以多选。** 漫藏应用内支持一批导入多话。给已有漫画追加时，可以一次选择多个 ZIP / CBZ。外部分享和 [漫藏 V1 单话接口](./漫藏V1接口对接说明.md) 每次只接收一话；从 **v3.2.0** 起，其他软件可调用 [批量追加章节接口 V2](./漫藏批量追加章节接口V2对接说明.md)，一次提交 1～200 个 ZIP/CBZ 追加到同一本已有作品（可用 `CHAPTER_NUMBERS` 逐包指定第几话并按原协议顺延，V3 则按包名话号找空位插入、不覆盖不顺延）；**v3.51** 起 V2 / V3 共用统一 `SELECT_BOOK` 规则，并支持在外部预览页「更换目标作品」；**v3.52** 起 V1 新书可带书架封面 + 详情图，另有独立的 [V4 设置封面 / 详情图 / 章节缩略图接口](./漫藏设置封面详情图与章节缩略图接口V4对接说明.md) 给已入库作品补设图片（不删书、不重导章节）。
 
 ## 1. 按使用场景选择入口
 
@@ -11,9 +11,9 @@
 | 新建一本书，导入多话 | 一个按章节分目录的 ZIP / CBZ | 全部漫画 → 新建 / 导入 → 从 ZIP / CBZ 压缩包导入 | 新建一本，或在同名提示中单选一本已有漫画 |
 | 应用内给同一本书批量追加多个单话 ZIP / CBZ | 多个单话 ZIP / CBZ（包名带话号） | 目标漫画详情 → 右上角「⋮」→ 批量追加章节 → 从 ZIP / CBZ 追加章节 | 按每个单话包文件名自动填入话号位置（可逐话修改）；目标位置已存在或批内重复阻止导入，**已有章节不顺延、不改号**；未识别位置或分章合集默认追加末尾 |
 | 已经有解压好的图片 | 一本书的根文件夹，每话一个子文件夹 | 新建时选「从文件夹导入」，追加时选「从文件夹追加」 | 一本 |
-| 其他软件直接唤起漫藏，需接收结果 | **V1**：单个单话包或同一话的多张图片；**V2**（v3.2.0+）：1～200 个 ZIP/CBZ，可传 `CHAPTER_TITLES` / `CHAPTER_NUMBERS`（顺延），v3.51 支持 `SELECT_BOOK` 与换目标；**V3**（v3.5.0+）：1～200 个 ZIP/CBZ，按包名话号找空位插入、不覆盖不顺延，v3.51 支持 `SELECT_BOOK` 与换目标 | V1 每次确认一话并可新建 / 插入；V2 只操作所选已有作品、可按指定位置顺延；V3 只操作所选已有作品、只填空位 | 每次独立选书，跨请求不锁定 |
+| 其他软件直接唤起漫藏，需接收结果 | **V1**：单个单话包或同一话的多张图片，v3.52 起可加 `COVER_INDEX` / `DETAIL_INDEX` 随新书带封面 + 详情图；**V2**（v3.2.0+）：1～200 个 ZIP/CBZ，可传 `CHAPTER_TITLES` / `CHAPTER_NUMBERS`（顺延），v3.51 支持 `SELECT_BOOK` 与换目标；**V3**（v3.5.0+）：1～200 个 ZIP/CBZ，按包名话号找空位插入、不覆盖不顺延，v3.51 支持 `SELECT_BOOK` 与换目标；**V4**（v3.52+）：给已有作品设置封面 / 详情图 / 章节缩略图，不动正文 | V1 每次确认一话并可新建 / 插入；V2 只操作所选已有作品、可按指定位置顺延；V3 只操作所选已有作品、只填空位；V4 只更新传入的封面 / 详情图 / 缩略图 | 每次独立选书，跨请求不锁定 |
 
-**要求整批只能选一次目标书且需要外部软件回执时**：需要指定位置并顺延已有章节用 [V2 批量追加接口](./漫藏批量追加章节接口V2对接说明.md)，需要按包名话号找空位且不移动已有章节用 [V3 一键定位导入接口](./漫藏一键定位导入接口V3对接说明.md)；v3.51 起两者都支持 `SELECT_BOOK=true` 与预览页更换目标作品。仍使用应用内前三种批量入口时，发送端先将文件保存到用户能找到的位置，再引导用户进入漫藏选择文件；文件导出成功只表示文件已保存，发送端收不到这次批量导入的成功回执。
+**要求整批只能选一次目标书且需要外部软件回执时**：需要指定位置并顺延已有章节用 [V2 批量追加接口](./漫藏批量追加章节接口V2对接说明.md)，需要按包名话号找空位且不移动已有章节用 [V3 一键定位导入接口](./漫藏一键定位导入接口V3对接说明.md)；v3.51 起两者都支持 `SELECT_BOOK=true` 与预览页更换目标作品。章节导入完成后如需替换封面 / 详情图 / 章节缩略图，用 [V4 接口](./漫藏设置封面详情图与章节缩略图接口V4对接说明.md)。仍使用应用内前三种批量入口时，发送端先将文件保存到用户能找到的位置，再引导用户进入漫藏选择文件；文件导出成功只表示文件已保存，发送端收不到这次批量导入的成功回执。
 
 ## 2. 漫画单选，章节多选
 
@@ -146,13 +146,14 @@ output.use { writeOneBookZip(selectedBookId, checkedChapters, it) }
 
 导出失败时提示原因并保留来源文件，不引导导入残缺的 ZIP。成功时提示「已保存《星空之下》共 2 话，请在漫藏中选择此 ZIP 导入」。实际话数、页数以漫藏导入结果为准。
 
-## 6. 直接唤起漫藏的限制（v3.51 现状）
+## 6. 直接唤起漫藏的限制（v3.52 现状）
 
-漫藏当前（v3.51 / versionCode 13）向外部软件提供三套显式 Intent 接口，均需用户在漫藏内确认后才会写入：
+漫藏当前（v3.52 / versionCode 14）向外部软件提供四套显式 Intent 接口，均需用户在漫藏内确认后才会写入：
 
-- **V1 单章接口** `com.mancang.shelf.action.IMPORT_CHAPTER_V1`（组件 `com.mancang.shelf.ExternalImportActivity`）：每次一话（多张有序图片或单个单话 ZIP/CBZ），可新建作品或给已有作品插入一话；回执 `STATUS / IMAGE_COUNT / REQUEST_ID`。系统分享、用漫藏打开方式和 V1 仍按单话处理。详见 [漫藏 V1 接口对接说明](./漫藏V1接口对接说明.md)。
+- **V1 单章接口** `com.mancang.shelf.action.IMPORT_CHAPTER_V1`（组件 `com.mancang.shelf.ExternalImportActivity`）：每次一话（多张有序图片或单个单话 ZIP/CBZ），可新建作品或给已有作品插入一话；回执 `STATUS / IMAGE_COUNT / REQUEST_ID`。v3.52 新增可选 `COVER_INDEX` / `DETAIL_INDEX`（仅新建作品时把对应项保存为书架封面 / 详情图）。系统分享、用漫藏打开方式和 V1 仍按单话处理。详见 [漫藏 V1 接口对接说明](./漫藏V1接口对接说明.md)。
 - **V2 批量追加接口** `com.mancang.shelf.action.APPEND_CHAPTERS_V2`（组件 `com.mancang.shelf.ExternalBatchAppendActivity`）：一次 1～200 个 ZIP/CBZ，只操作已有作品、不新建。目标可传 `BOOK_TITLE` 或 `SELECT_BOOK=true`（v3.51 统一规则；未传标志且书名为空也进入选择页）；可用 `CHAPTER_TITLES` 覆盖话名，用 `CHAPTER_NUMBERS` 逐包指定插入第几话（**按原协议顺延已有带编号章节**，`0` 或未传追加末尾）；v3.51 预览页可「更换目标作品」并按原请求重算；通过 Activity Result 回传 `STATUS / CHAPTER_COUNT / IMAGE_COUNT / SKIPPED_CHAPTERS / MESSAGE / REQUEST_ID`。详见 [漫藏批量追加章节接口 V2 对接说明](./漫藏批量追加章节接口V2对接说明.md)。
 - **V3 一键定位导入接口** `com.mancang.shelf.action.ONE_CLICK_IMPORT_V3`（组件 `com.mancang.shelf.ExternalOneClickImportActivity`）：一次 1～200 个 ZIP/CBZ，只操作已有作品、不新建、不接收话名/位置覆盖；按每个压缩包文件名里的话号在空位插入，已有章节不移动、不改名、不顺延，冲突 / 多话包 / 无法定位项不写入。目标可传 `BOOK_TITLE` 或 `SELECT_BOOK=true`（v3.51），预览页可更换目标作品；回执字段与 V2 相同。详见 [漫藏一键定位导入接口 V3 对接说明](./漫藏一键定位导入接口V3对接说明.md)。
+- **V4 设置封面 / 详情图 / 章节缩略图接口**（v3.52 新增）`com.mancang.shelf.action.SET_BOOK_ART_V4`（组件 `com.mancang.shelf.ExternalBookArtActivity`）：只操作已有作品，不新建、不删除、不重导章节、不改正文与顺序。ClipData 顺序 `[可选封面][可选详情图][章节缩略图]`，`HAS_COVER` / `HAS_DETAIL` 标记前两项，`BOOK_TITLE` 或 `SELECT_BOOK=true` 选书，`CHAPTER_NUMBERS` 可显式指定每张缩略图的话号，不传则按文件名自动匹配；回执 `STATUS / COVER_UPDATED / DETAIL_UPDATED / CHAPTER_COVER_COUNT / REQUEST_ID / MESSAGE`。与 V1~V3 共用外部导入互斥锁。详见 [漫藏设置封面详情图与章节缩略图接口 V4 对接说明](./漫藏设置封面详情图与章节缩略图接口V4对接说明.md)。
 
 | 外部发送内容 | 普通分享 / 打开方式 / V1 的行为 | V2（v3.2.0+，v3.51 统一选书与换目标） | V3（v3.5.0+，v3.51 统一选书与换目标） |
 |---|---|---|---|
@@ -178,7 +179,8 @@ output.use { writeOneBookZip(selectedBookId, checkedChapters, it) }
 | 应用内批量追加两个同名话号的单话 ZIP（如两个 `第02话`） | 预览提示重复话号/位置冲突并阻止导入，已有章节不改号、不顺延 |
 | 外部 V2/V3 传 `SELECT_BOOK=true` 且同时传非空 `BOOK_TITLE` | 立即返回 `invalid_input`，不弹确认页、不写库；正确用法是只传 `SELECT_BOOK=true` 进入已有作品选择页 |
 | 外部 V2/V3 预览页点「更换目标作品」并选新目标 | 取消确认保留原预览；确认后按原请求重新扫描和查重；不写库、不提前回传，返回原预览保留未提交调整 |
+| 外部 V4 给已有作品设置封面 / 详情图 / 缩略图 | 预览显示目标、封面 / 详情图与逐张缩略图匹配结果；未匹配 / 冲突 / 坏图禁用保存；确认后回执 `updated` + 各 `*_UPDATED` / `CHAPTER_COVER_COUNT`，未传入项保持原样，不删书、不重导 |
 | 调整话序，取消勾选一话，或取消整个预览 | 只导入剩余勾选章节并保持预览顺序，取消预览不写入 |
 | 用 V1 发送两个 ZIP 或分章合集 | 在预检阶段拒绝，不写入章节，提示改用应用内批量入口 |
 
-核对依据为 v3.51 的 `AppRoot.kt`、`ImportViewModel.kt`、`ImportPreviewScreen.kt`、`ComicImporter.kt`、`ExternalImporter.kt`、`ExternalBatchAppendContract.kt`、`ExternalOneClickImportContract.kt`、`ExternalTargetSelection.kt`、`BatchPlacement.kt`、`BatchArchiveAutoPlacement.kt`、`ChapterArchiveName.kt`、`VacantChapterPlacement.kt` 与 `ChapterNumbering.kt`。应用内多话/多 ZIP 的界面验收与外部 V2/V3 真机记录分别见 [《代码说明与功能文档》](../代码说明与功能文档.md) 第 19 章、[《漫藏批量追加章节接口 V2 对接说明》](./漫藏批量追加章节接口V2对接说明.md) 第 8 节和 [《漫藏一键定位导入接口 V3 对接说明》](./漫藏一键定位导入接口V3对接说明.md) 第 6 节。
+核对依据为 v3.52 的 `AppRoot.kt`、`ImportViewModel.kt`、`ImportPreviewScreen.kt`、`ComicImporter.kt`、`ExternalImporter.kt`、`ExternalBatchAppendContract.kt`、`ExternalOneClickImportContract.kt`、`ExternalBookArtContract.kt`、`ExternalBookArtScanner.kt`、`ExternalBookArtMatcher.kt`、`ExternalTargetSelection.kt`、`BatchPlacement.kt`、`BatchArchiveAutoPlacement.kt`、`ChapterArchiveName.kt`、`VacantChapterPlacement.kt` 与 `ChapterNumbering.kt`。应用内多话/多 ZIP 的界面验收与外部 V2/V3/V4 真机记录分别见 [《代码说明与功能文档》](../代码说明与功能文档.md) 第 19、20 章、[《漫藏批量追加章节接口 V2 对接说明》](./漫藏批量追加章节接口V2对接说明.md) 第 8 节、[《漫藏一键定位导入接口 V3 对接说明》](./漫藏一键定位导入接口V3对接说明.md) 第 6 节和 [《漫藏设置封面详情图与章节缩略图接口 V4 对接说明》](./漫藏设置封面详情图与章节缩略图接口V4对接说明.md) 第 11 节。

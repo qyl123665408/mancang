@@ -27,6 +27,8 @@ data class IncomingManifest(
     /** preview：仅暂存；preparing：已开始向正式目录写文件（记录 finalPageFiles）；committed：事务已提交 */
     val state: String,
     val finalPageFiles: List<String> = emptyList(),
+    /** v3.52：随新书一起写入 covers/ 的封面 / 详情图文件名（进程中断恢复时按 DB 引用核验） */
+    val finalArtFiles: List<String> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
 )
 
@@ -90,6 +92,10 @@ object ExternalImportStore {
         var committedCleaned = false
         var unknownKept = false
         val referenced = runCatching { db.pageDao().getAllFileNames().toSet() }.getOrElse { null }
+        val referencedArt = runCatching {
+            (db.comicDao().getAllCoverNames() + db.comicDao().getAllDetailCoverNames() +
+                db.chapterDao().getAllChapterCoverNames()).toSet()
+        }.getOrElse { null }
         for (dir in dirs) {
             val manifestFile = File(dir, MANIFEST_FILE)
             if (!manifestFile.exists()) {
@@ -97,7 +103,7 @@ object ExternalImportStore {
                 continue
             }
             val manifest = readManifest(dir)
-            if (manifest == null || referenced == null) {
+            if (manifest == null || referenced == null || referencedArt == null) {
                 unknownKept = true
                 continue
             }
@@ -116,6 +122,14 @@ object ExternalImportStore {
                         }
                         runCatching { imageStore.pageFile(name).delete() }
                         runCatching { imageStore.thumbFile(name).delete() }
+                    }
+                    for (name in manifest.finalArtFiles) {
+                        if (!isSafeFileName(name)) continue
+                        if (name in referencedArt) {
+                            anyReferenced = true
+                            continue
+                        }
+                        runCatching { imageStore.deleteCover(name) }
                     }
                     if (anyReferenced) committedCleaned = true else cleanedUncommitted = true
                     runCatching { dir.deleteRecursively() }
@@ -152,6 +166,16 @@ data class ExternalPage(
     val valid: Boolean get() = error == null
 }
 
+/** v3.52：V1 可选携带并已校验暂存的新书封面 / 详情图（会话内原图副本，提交时再缩放写入 covers/）。 */
+data class PreparedArtwork(
+    val filePath: String,
+    val displayName: String,
+    val ext: String,
+    val width: Int,
+    val height: Int,
+    val size: Long,
+)
+
 data class PreparedImport(
     val sessionId: String,
     val sessionDir: String,
@@ -161,6 +185,9 @@ data class PreparedImport(
     /** 单话包去扩展名文件名（作为默认话名候选）；散图为 null */
     val defaultChapterName: String?,
     val warnings: List<String> = emptyList(),
+    /** v3.52：仅新建作品时写入；给已有作品导入时忽略 */
+    val cover: PreparedArtwork? = null,
+    val detail: PreparedArtwork? = null,
 )
 
 sealed interface PrepareOutcome {
@@ -229,6 +256,13 @@ class ExternalImporter(
                 }
                 received.add(Received(i, displayName, part, type, size))
             }
+            val artDir = File(sessionDir, "art").apply { mkdirs() }
+            val coverArt = request.coverUri?.let { uri ->
+                prepareArtwork(uri, "封面", "cover", artDir, sessionDir, totalBytes).also { totalBytes += it.size }
+            }
+            val detailArt = request.detailUri?.let { uri ->
+                prepareArtwork(uri, "详情图", "detail", artDir, sessionDir, totalBytes).also { totalBytes += it.size }
+            }
             val zipItems = received.filter { it.type == "zip" }
             if (zipItems.isNotEmpty()) {
                 // n == 1 时才会保留 zip
@@ -238,7 +272,10 @@ class ExternalImporter(
                     z.file.copyTo(archive, overwrite = true)
                     z.file.delete()
                 }
-                return prepareZip(sessionId, sessionDir, thumbsDir, archive, z.displayName, warnings, onProgress)
+                return prepareZip(
+                    sessionId, sessionDir, thumbsDir, archive, z.displayName, warnings, onProgress,
+                    coverArt, detailArt,
+                )
             }
             // 散图 / 其他文件
             val pages = ArrayList<ExternalPage>()
@@ -314,6 +351,8 @@ class ExternalImporter(
                     pages = pages,
                     defaultChapterName = null,
                     warnings = warnings,
+                    cover = coverArt,
+                    detail = detailArt,
                 )
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -335,6 +374,8 @@ class ExternalImporter(
         displayName: String,
         warningsIn: List<String>,
         onProgress: (String, Int, Int) -> Unit,
+        coverArt: PreparedArtwork?,
+        detailArt: PreparedArtwork?,
     ): PrepareOutcome {
         val warnings = ArrayList<String>(warningsIn)
         val zip = try {
@@ -522,9 +563,55 @@ class ExternalImporter(
                     pages = pages,
                     defaultChapterName = stem,
                     warnings = warnings,
+                    cover = coverArt,
+                    detail = detailArt,
                 )
             )
         }
+    }
+
+    /**
+     * v3.52：V1 可选封面 / 详情图：按与正文相同的 2GiB 总上限与 512MB 单项上限复制进会话，校验为 JPG / PNG / 静态 WebP 且可解码。
+     * 任一失败都以明确原因整笔拒绝（不会出现“书导入了但封面悄悄丢失”）。
+     */
+    private suspend fun prepareArtwork(
+        uri: Uri,
+        label: String,
+        filePrefix: String,
+        artDir: File,
+        sessionDir: File,
+        alreadyBytes: Long,
+    ): PreparedArtwork {
+        val displayName = queryDisplayName(uri)?.takeIf { it.isNotBlank() } ?: "$label.jpg"
+        val part = File(artDir, "$filePrefix.bin")
+        val (size, header) = copyUriToFile(uri, part, sessionDir, alreadyBytes)
+        val type = detectType(header, displayName)
+        if (type !in setOf("jpg", "png", "webp")) {
+            runCatching { part.delete() }
+            throw ExternalFailure(STATUS_INVALID_INPUT, "${label}图片无法识别或格式不支持（$displayName）：仅支持 JPG / PNG / 静态 WebP")
+        }
+        val dst = File(artDir, "$filePrefix.$type")
+        if (!part.renameTo(dst)) {
+            runCatching { part.copyTo(dst, overwrite = true) }
+            runCatching { part.delete() }
+        }
+        if (!dst.exists() || dst.length() <= 0L) {
+            runCatching { dst.delete() }
+            throw ExternalFailure(STATUS_FAILED, "${label}图片暂存失败，请重试")
+        }
+        val bounds = imageStore.readBounds(dst)
+        if (bounds == null) {
+            runCatching { dst.delete() }
+            throw ExternalFailure(STATUS_INVALID_INPUT, "${label}图片已损坏或无法解码（$displayName）")
+        }
+        return PreparedArtwork(
+            filePath = dst.absolutePath,
+            displayName = displayName,
+            ext = type,
+            width = bounds.first,
+            height = bounds.second,
+            size = dst.length(),
+        )
     }
 
     private suspend fun copyUriToFile(uri: Uri, dest: File, sessionDir: File, alreadyBytes: Long): Pair<Long, ByteArray> {

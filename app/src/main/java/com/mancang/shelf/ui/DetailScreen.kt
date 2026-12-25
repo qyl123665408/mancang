@@ -117,6 +117,7 @@ fun DetailScreen(
     onOpenFullReader: (comicId: Long) -> Unit = {},
     onOpenChapter: (chapterId: Long) -> Unit,
     onOpenChapterCover: (chapterId: Long) -> Unit,
+    onOpenBatchChapterCover: (comicId: Long) -> Unit = {},
     onAppendFolder: (comicId: Long) -> Unit,
     onAppendZip: (comicId: Long) -> Unit,
     onOneClickZip: (comicId: Long) -> Unit = {},
@@ -508,6 +509,11 @@ fun DetailScreen(
                                 if (isAuthor) {
                                     Spacer(Modifier.width(4.dp))
                                     TextButton(
+                                        onClick = { onOpenBatchChapterCover(comicId) },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                    ) { Text("批量缩略图", style = MaterialTheme.typography.labelMedium) }
+                                    Spacer(Modifier.width(4.dp))
+                                    TextButton(
                                         onClick = { addChapterMenuOpen = true },
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                                     ) { Text("＋ 添加话", style = MaterialTheme.typography.labelMedium) }
@@ -651,6 +657,7 @@ fun DetailScreen(
             title = card.comic.title,
             actions = listOf(
                 SheetAction("编辑漫画（封面 / 简介）") { onEditComic(comicId) },
+                SheetAction("批量设置章节缩略图（图片 / ZIP）…") { topMenuOpen = false; onOpenBatchChapterCover(comicId) },
                 SheetAction("批量追加章节（从文件夹 / ZIP / CBZ）") { appendMenuOpen = true },
                 SheetAction("一键导入 ZIP（按话号定位）") { topMenuOpen = false; onOneClickZip(comicId) },
                 SheetAction("导出这本书（备份 ZIP）") {

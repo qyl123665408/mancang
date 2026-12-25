@@ -472,6 +472,31 @@ private fun ConfirmBody(
                                     isError = vm.newBookTitle.trim().isEmpty(),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
+                                if (vm.preparedCoverPath != null || vm.preparedDetailPath != null) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(10.dp),
+                                    ) {
+                                        Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                            Text("随新书一起保存的自定义图片", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                vm.preparedCoverPath?.let { path ->
+                                                    Column {
+                                                        CoverImage(File(path), Modifier.width(58.dp).aspectRatio(0.75f))
+                                                        Text("书架封面 3:4", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
+                                                }
+                                                vm.preparedDetailPath?.let { path ->
+                                                    Column {
+                                                        CoverImage(File(path), Modifier.width(96.dp).aspectRatio(1.25f))
+                                                        Text("详情图 5:4", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 val same = vm.sameTitleCandidates()
                                 if (same.isNotEmpty()) {
                                     Spacer(Modifier.height(8.dp))
@@ -511,6 +536,14 @@ private fun ConfirmBody(
 
                             if (dest == ExternalImportViewModel.Destination.EXISTING) {
                                 Spacer(Modifier.height(8.dp))
+                                if (vm.preparedCoverPath != null || vm.preparedDetailPath != null) {
+                                    Text(
+                                        "本次携带的封面 / 详情图只会在「新建漫画」时写入；给已有作品补设封面或详情图请使用外部 V4 接口。",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(bottom = 6.dp),
+                                    )
+                                }
                                 if (!isInternal) {
                                     OutlinedTextField(
                                         value = vm.bookQuery,

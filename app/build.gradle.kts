@@ -23,8 +23,8 @@ android {
         applicationId = "com.mancang.shelf"
         minSdk = 26
         targetSdk = 34
-        versionCode = 13
-        versionName = "3.51"
+        versionCode = 14
+        versionName = "3.52"
         vectorDrawables { useSupportLibrary = true }
         ndk {
             // MediaPipe 人物检测只用到 ARM 原生库，去掉模拟器 x86 库可省约 21MB

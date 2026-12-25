@@ -178,6 +178,25 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+    <!--
+            v3.52 外部「设置封面 / 详情图 / 章节缩略图」接口 V4 入口（标准启动实例）：
+            - 显式 ComponentName = com.mancang.shelf / com.mancang.shelf.ExternalBookArtActivity；
+            - 或 action = com.mancang.shelf.action.SET_BOOK_ART_V4 + setPackage("com.mancang.shelf")；
+            - 只操作已有作品，不删书、不重导章节；ClipData 顺序：可选封面 + 可选详情图 + 章节缩略图；
+            - 需要用户确认后才会写入书库。
+        -->
+        <activity
+            android:name=".ExternalBookArtActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|smallestScreenSize"
+            android:exported="true"
+            android:launchMode="standard"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="com.mancang.shelf.action.SET_BOOK_ART_V4" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>

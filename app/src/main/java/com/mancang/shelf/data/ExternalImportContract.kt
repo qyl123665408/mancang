@@ -22,6 +22,13 @@ object ExternalImportContract {
     const val EXTRA_BOOK_TITLE = PREFIX + "BOOK_TITLE"
     const val EXTRA_CHAPTER_TITLE = PREFIX + "CHAPTER_TITLE"
 
+    /**
+     * v3.52 可选扩展：V1 通过 ClipData 传正文图片时，可用 0 起始下标把其中一张标记为新书封面 /
+     * 新书详情图（两者不能指向同一项，剩余项仍按原顺序作为正文图片）。不传时所有项都是正文图片，旧调用完全不变。
+     */
+    const val EXTRA_COVER_INDEX = PREFIX + "COVER_INDEX"
+    const val EXTRA_DETAIL_INDEX = PREFIX + "DETAIL_INDEX"
+
     // V1 返回状态（与计划书 4.2 一致）
     const val STATUS_IMPORTED = "imported"
     const val STATUS_CANCELLED = "cancelled"
@@ -57,6 +64,9 @@ object ExternalImportContract {
         val bookTitle: String? = null,
         val chapterTitle: String? = null,
         val requestId: String? = null,
+        /** v3.52：V1 可选的新书封面 / 详情图来源（已从 ClipData 中按下标拆出，不再作为正文页） */
+        val coverUri: Uri? = null,
+        val detailUri: Uri? = null,
         val warnings: List<String> = emptyList(),
         /** 应用内插入时固定的目标漫画（不展示选书） */
         val fixedComicId: Long? = null,
@@ -140,15 +150,52 @@ object ExternalImportContract {
             validateContentUri(context, uri)?.let { return bad(it) }
             uris.add(uri)
         }
+        var coverIndex: Int? = null
+        var detailIndex: Int? = null
+        for ((key, label) in listOf(EXTRA_COVER_INDEX to "COVER_INDEX", EXTRA_DETAIL_INDEX to "DETAIL_INDEX")) {
+            if (!intent.hasExtra(key)) continue
+            val raw = intent.extras?.get(key)
+            if (raw !is Int) return bad("$label 必须是整数（0 起始的 ClipData 项下标）")
+            if (key == EXTRA_COVER_INDEX) coverIndex = raw else detailIndex = raw
+        }
+        val split = splitV1Items(uris.size, coverIndex, detailIndex)
+        if (split.error != null) return bad(split.error)
+        val pageUris = split.pageIndexes.map { uris[it] }
         return ParseResult(
             request = ImportRequest(
                 entry = EntryKind.V1,
-                uris = uris,
+                uris = pageUris,
                 bookTitle = sanitizeSuggestion(intent.getStringExtra(EXTRA_BOOK_TITLE)),
                 chapterTitle = sanitizeSuggestion(intent.getStringExtra(EXTRA_CHAPTER_TITLE)),
                 requestId = requestId,
+                coverUri = split.coverIndex?.let { uris[it] },
+                detailUri = split.detailIndex?.let { uris[it] },
             )
         )
+    }
+
+    data class V1Split(
+        val pageIndexes: List<Int> = emptyList(),
+        val coverIndex: Int? = null,
+        val detailIndex: Int? = null,
+        val error: String? = null,
+    )
+
+    /** 把 V1 ClipData 下标拆成正文页 / 可选封面 / 可选详情图；下标越界、重复或没有正文页时报错。 */
+    fun splitV1Items(itemCount: Int, coverIndex: Int?, detailIndex: Int?): V1Split {
+        if (itemCount <= 0) return V1Split(error = "导入接口 V1 的文件列表为空")
+        fun check(idx: Int?, label: String): String? =
+            if (idx != null && idx !in 0 until itemCount) "$label 超出范围（收到 $idx，合法范围 0..${itemCount - 1}）" else null
+        check(coverIndex, "COVER_INDEX")?.let { return V1Split(error = it) }
+        check(detailIndex, "DETAIL_INDEX")?.let { return V1Split(error = it) }
+        if (coverIndex != null && coverIndex == detailIndex) {
+            return V1Split(error = "COVER_INDEX 与 DETAIL_INDEX 不能指向同一个文件")
+        }
+        val pages = (0 until itemCount).filter { it != coverIndex && it != detailIndex }
+        if (pages.isEmpty()) {
+            return V1Split(error = "导入接口 V1 至少需要一张正文图片（COVER_INDEX / DETAIL_INDEX 只能标记附加图片）")
+        }
+        return V1Split(pageIndexes = pages, coverIndex = coverIndex, detailIndex = detailIndex)
     }
 
     private fun parseShare(context: Context, intent: Intent, multiple: Boolean): ParseResult {

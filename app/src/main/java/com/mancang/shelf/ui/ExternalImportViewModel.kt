@@ -163,7 +163,10 @@ class ExternalImportViewModel(
     var chapterNumberInputError by mutableStateOf<String?>(null); private set
     var chapterNumberExpanded by mutableStateOf(false); private set
     var shelfCopy by mutableStateOf(true); private set
-    var sameTitleDecision by mutableStateOf<String?>(null); private set
+    var sameTitleDecision by mutableStateOf<String?>(null)
+    /** v3.52：V1 随请求携带的新书封面 / 详情图本地预览副本（仅新建作品时写入） */
+    var preparedCoverPath by mutableStateOf<String?>(null); private set
+    var preparedDetailPath by mutableStateOf<String?>(null); private set
 
     var insertionModeMiddle by mutableStateOf(false); private set
     var anchor by mutableStateOf<ChapterNumbering.InsertPoint?>(ChapterNumbering.InsertPoint.AppendEnd); private set
@@ -305,6 +308,8 @@ class ExternalImportViewModel(
         chapterNumberExpanded = false
         shelfCopy = true
         sameTitleDecision = null
+        preparedCoverPath = data.cover?.filePath
+        preparedDetailPath = data.detail?.filePath
         insertionModeMiddle = false
         anchor = ChapterNumbering.InsertPoint.AppendEnd
         renumberInputs = emptyMap()
@@ -1108,11 +1113,37 @@ class ExternalImportViewModel(
                             } while (repo.imageStore.pageFile(name).exists())
                             name
                         }
-                        // 提交前落盘 preparing 清单（含最终唯一文件名）；写失败时尚未复制任何图片，直接终止可安全回滚
+                        // v3.52：仅新建作品时，把 V1 随请求携带的封面 / 详情图写入 covers/（与正文图片同一提交保护）
+                        val finalArtNames = ArrayList<String>()
+                        var newCoverName: String? = null
+                        var newDetailName: String? = null
+                        if (targetId == 0L) {
+                            preparedNow.cover?.let { art ->
+                                val name = repo.imageStore.saveCoverFromFile(File(art.filePath), maxSize = 1200, prefix = "cover_")
+                                    ?: throw IllegalStateException("新书封面保存失败（${art.displayName}）")
+                                newCoverName = name
+                                finalArtNames.add(name)
+                                createdFiles.add(repo.imageStore.coverFile(name))
+                            }
+                            preparedNow.detail?.let { art ->
+                                val name = repo.imageStore.saveCoverFromFile(File(art.filePath), maxSize = 2000, prefix = "detail_")
+                                    ?: throw IllegalStateException("新书详情图保存失败（${art.displayName}）")
+                                newDetailName = name
+                                finalArtNames.add(name)
+                                createdFiles.add(repo.imageStore.coverFile(name))
+                            }
+                        }
+                        // 提交前落盘 preparing 清单（含最终唯一文件名）；写失败时尚未复制任何正文图片，直接终止可安全回滚
                         if (sessionDirNow != null) {
                             val wrote = ExternalImportStore.writeManifest(
                                 sessionDirNow,
-                                IncomingManifest(sessionId, "preparing", finalNames, System.currentTimeMillis()),
+                                IncomingManifest(
+                                    sessionId = sessionId,
+                                    state = "preparing",
+                                    finalPageFiles = finalNames,
+                                    finalArtFiles = finalArtNames,
+                                    createdAt = System.currentTimeMillis(),
+                                ),
                             )
                             if (!wrote) throw IllegalStateException("无法写入导入清单，已停止保存")
                         }
@@ -1157,6 +1188,8 @@ class ExternalImportViewModel(
                                 renumbers = renumbersNow,
                                 expectedChapters = expected,
                                 contentDigest = digest,
+                                newCoverFileName = newCoverName,
+                                newDetailFileName = newDetailName,
                             )
                             mainHandler.post {
                                 if (gen == generation && confirming && stage is Stage.Committing) {
@@ -1171,7 +1204,18 @@ class ExternalImportViewModel(
                         }.let { res ->
                             // 事务已提交：写完成标记 / 清理临时目录独立处理，即使失败也不删除正式图片
                             try {
-                                sessionDirNow?.let { ExternalImportStore.writeManifest(it, IncomingManifest(sessionId, "committed", finalNames, System.currentTimeMillis())) }
+                                sessionDirNow?.let {
+                                    ExternalImportStore.writeManifest(
+                                        it,
+                                        IncomingManifest(
+                                            sessionId = sessionId,
+                                            state = "committed",
+                                            finalPageFiles = finalNames,
+                                            finalArtFiles = finalArtNames,
+                                            createdAt = System.currentTimeMillis(),
+                                        ),
+                                    )
+                                }
                             } catch (_: Throwable) {
                             }
                             try {
@@ -1203,7 +1247,7 @@ class ExternalImportViewModel(
                 if (!dbCommitted) {
                     createdFiles.forEach { runCatching { if (it.exists()) it.delete() } }
                     sessionDirNow?.let {
-                        runCatching { ExternalImportStore.writeManifest(it, IncomingManifest(sessionId, "preview", emptyList(), System.currentTimeMillis())) }
+                        runCatching { ExternalImportStore.writeManifest(it, IncomingManifest(sessionId, "preview", createdAt = System.currentTimeMillis())) }
                     }
                 }
                 if (gen != generation) return@launch

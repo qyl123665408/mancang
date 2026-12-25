@@ -55,6 +55,13 @@ sealed interface CoverEdit {
     data class FromUri(val uri: Uri) : CoverEdit
 }
 
+/** v3.52：设置封面 / 详情图 / 章节缩略图的结果统计。 */
+data class ArtworkSaveResult(
+    val coverUpdated: Boolean,
+    val detailUpdated: Boolean,
+    val chapterCoversUpdated: Int,
+)
+
 /** 2.1 章节封面设置页的保存意图。 */
 sealed interface ChapterCoverEdit {
     /** 3.4 默认规则：自动 · 人物优先（倒数第二张起逐张检测，命中即裁剪 3:4；无人物回退倒数第二张无裁剪） */
@@ -95,6 +102,9 @@ data class ChapterInsertRequest(
     val expectedChapters: List<Pair<Long, String>> = emptyList(),
     /** 本次最终页序的内容摘要（同 [ChapterContentDigest]）；用于事务内再次查重 */
     val contentDigest: String = "",
+    /** v3.52：新建作品时随书写入的封面 / 详情图文件名（已写入 covers/）；仅 comicId=0 时使用 */
+    val newCoverFileName: String? = null,
+    val newDetailFileName: String? = null,
 )
 
 data class ChapterInsertResult(
@@ -379,6 +389,14 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
                     throw ChapterValidationException("待写入的图片文件缺失：${p.originalName.ifBlank { p.fileName }}")
                 }
             }
+            if (req.comicId == 0L) {
+                req.newCoverFileName?.let { name ->
+                    if (!imageStore.coverFile(name).isFile) throw ChapterValidationException("新书封面文件缺失或写入失败")
+                }
+                req.newDetailFileName?.let { name ->
+                    if (!imageStore.coverFile(name).isFile) throw ChapterValidationException("新书详情图文件缺失或写入失败")
+                }
+            }
             val now = System.currentTimeMillis()
             val titleTrim = req.title.trim()
             if (titleTrim.isEmpty()) throw ChapterValidationException("章节名称不能为空")
@@ -396,6 +414,8 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
                         sortOrder = comicDao.maxSortOrder() + 1,
                         createdAt = now,
                         updatedAt = now,
+                        coverFileName = req.newCoverFileName,
+                        detailCoverFileName = req.newDetailFileName,
                     )
                 )
                 if (req.shelfCopy) comicDao.insertShelf(ShelfMemberEntity(comicId = comicId, addedAt = now))
@@ -602,6 +622,185 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
             }
         }
         return true
+    }
+
+    /**
+     * v3.52 批量保存章节自定义缩略图（作者）：
+     *  - 所有目标章节必须属于 [comicId]，同一话不能在一批里出现两次；
+     *  - 先按默认居中裁剪把每张来源写成 480×640 的 covers/chapter_xxx.jpg（失败立即清理本次已写文件，不改数据库）；
+     *  - 再在同一事务里重新校验章节仍有效且属于该作品，统一把 chapterCoverMode 更新为 CUSTOM；
+     *  - 事务失败删除本次全部新封面；提交成功后才清理被替换的旧自选封面（清理失败进入待重试队列）。
+     * 返回实际保存的章节数。空列表直接返回 0。
+     */
+    suspend fun saveChapterCoversBatch(
+        comicId: Long,
+        items: List<ChapterCoverBatchItem>,
+        crop: ImageStore.CropSpec = ImageStore.CropSpec(),
+    ): Int {
+        requireAuthor()
+        if (items.isEmpty()) return 0
+        if (items.map { it.chapterId }.toSet().size != items.size) {
+            throw IllegalArgumentException("同一话不能同时保存多张缩略图")
+        }
+        val active = chapterDao.getActive(comicId)
+        val activeIds = active.map { it.id }.toSet()
+        if (items.any { it.chapterId !in activeIds }) {
+            throw IllegalStateException("有章节不存在或不属于当前作品，本次未保存任何缩略图")
+        }
+
+        val newFiles = LinkedHashMap<Long, String>()
+        val oldFiles = LinkedHashMap<Long, String?>()
+        try {
+            for (item in items) {
+                val saved = withContext(Dispatchers.IO) {
+                    when (val src = item.source) {
+                        is ChapterCoverBatchSource.FromUri -> imageStore.saveChapterCoverFromUri(src.uri, crop)
+                        is ChapterCoverBatchSource.FromFile -> imageStore.saveChapterCoverFromFile(src.file, crop)
+                    }
+                } ?: throw IllegalStateException("有图片无法读取或保存，本次未修改任何章节")
+                newFiles[item.chapterId] = saved
+            }
+            db.withTransaction {
+                val now = System.currentTimeMillis()
+                for (item in items) {
+                    val cur = chapterDao.getActiveById(item.chapterId)
+                    if (cur == null || cur.comicId != comicId) {
+                        throw IllegalStateException("章节已不存在或不属于当前作品，本次未修改任何章节")
+                    }
+                    oldFiles[cur.id] = cur.chapterCoverFileName
+                    val fileName = newFiles[cur.id]
+                        ?: throw IllegalStateException("缩略图写入状态异常，本次未修改任何章节")
+                    chapterDao.updateChapterCover(cur.id, ChapterCoverMode.CUSTOM, fileName, now)
+                }
+            }
+        } catch (e: Throwable) {
+            withContext(Dispatchers.IO) {
+                newFiles.values.forEach { runCatching { imageStore.deleteCover(it) } }
+            }
+            throw e
+        }
+
+        // 已提交：清理被替换的旧自选封面；清理失败只进入重试队列，不影响本次成功结果。
+        withContext(Dispatchers.IO) {
+            for ((chapterId, old) in oldFiles) {
+                val newFile = newFiles[chapterId]
+                if (!old.isNullOrEmpty() && old != newFile) {
+                    val ok = runCatching { imageStore.deleteCover(old) }.getOrDefault(false)
+                    if (!ok) pendingDeleteCoverFiles.add(old)
+                }
+            }
+        }
+        return newFiles.size
+    }
+
+    private suspend fun saveCoverSource(
+        source: ChapterCoverBatchSource,
+        maxSize: Int,
+        prefix: String,
+    ): String? = withContext(Dispatchers.IO) {
+        when (source) {
+            is ChapterCoverBatchSource.FromUri -> imageStore.saveCoverFromUri(source.uri, maxSize = maxSize, prefix = prefix)
+            is ChapterCoverBatchSource.FromFile -> imageStore.saveCoverFromFile(source.file, maxSize = maxSize, prefix = prefix)
+        }
+    }
+
+    /**
+     * v3.52 外部 V4 / 设置封面详情图缩略图：只替换传入的作品封面、详情图和/或章节缩略图，不动章节正文与章节顺序。
+     *  - 未传入的封面 / 详情图 / 章节缩略图保持原样；
+     *  - 章节缩略图仍按 3:4（480×640）居中裁剪；书架封面沿用 1200px、详情图沿用 2000px 规则；
+     *  - 新文件全部写入成功后才进入同一个 Room 事务更新引用，失败清理本次新文件、数据库不变；
+     *  - 事务提交成功后再删除被替换的旧文件（失败进入待清理队列）。
+     */
+    suspend fun saveComicArtwork(
+        comicId: Long,
+        cover: ChapterCoverBatchSource? = null,
+        detail: ChapterCoverBatchSource? = null,
+        chapterCovers: List<ChapterCoverBatchItem> = emptyList(),
+    ): ArtworkSaveResult {
+        requireAuthor()
+        if (cover == null && detail == null && chapterCovers.isEmpty()) {
+            throw IllegalArgumentException("没有需要保存的封面 / 详情图 / 章节缩略图")
+        }
+        if (chapterCovers.map { it.chapterId }.toSet().size != chapterCovers.size) {
+            throw IllegalArgumentException("同一话不能同时保存多张缩略图")
+        }
+        val activeComic = comicDao.getActiveById(comicId)
+            ?: throw IllegalStateException("目标作品不存在或已移入回收站，本次未保存任何内容")
+        if (chapterCovers.isNotEmpty()) {
+            val activeChapterIds = chapterDao.getActive(comicId).map { it.id }.toSet()
+            if (chapterCovers.any { it.chapterId !in activeChapterIds }) {
+                throw IllegalStateException("有章节不存在或不属于当前作品，本次未保存任何内容")
+            }
+        }
+
+        val newFiles = ArrayList<String>()
+        val oldFilesToDelete = ArrayList<String>()
+        try {
+            val newCover = if (cover != null) {
+                val saved = saveCoverSource(cover, maxSize = 1200, prefix = "cover_")
+                    ?: throw IllegalStateException("书架封面无法读取或保存，本次未修改任何内容")
+                newFiles.add(saved)
+                saved
+            } else null
+            val newDetail = if (detail != null) {
+                val saved = saveCoverSource(detail, maxSize = 2000, prefix = "detail_")
+                    ?: throw IllegalStateException("详情图无法读取或保存，本次未修改任何内容")
+                newFiles.add(saved)
+                saved
+            } else null
+            val newChapterFiles = LinkedHashMap<Long, String>()
+            for (item in chapterCovers) {
+                val saved = withContext(Dispatchers.IO) {
+                    when (val src = item.source) {
+                        is ChapterCoverBatchSource.FromUri -> imageStore.saveChapterCoverFromUri(src.uri, ImageStore.CropSpec())
+                        is ChapterCoverBatchSource.FromFile -> imageStore.saveChapterCoverFromFile(src.file, ImageStore.CropSpec())
+                    }
+                } ?: throw IllegalStateException("有章节缩略图无法读取或保存，本次未修改任何内容")
+                newFiles.add(saved)
+                newChapterFiles[item.chapterId] = saved
+            }
+
+            db.withTransaction {
+                val comic = comicDao.getActiveById(comicId)
+                    ?: throw IllegalStateException("目标作品不存在或已移入回收站，本次未修改任何内容")
+                val now = System.currentTimeMillis()
+                if (newCover != null) {
+                    comic.coverFileName?.takeIf { it != newCover }?.let { oldFilesToDelete.add(it) }
+                    comicDao.updateCover(comicId, newCover, now)
+                }
+                if (newDetail != null) {
+                    comic.detailCoverFileName?.takeIf { it != newDetail }?.let { oldFilesToDelete.add(it) }
+                    comicDao.updateDetailCover(comicId, newDetail, now)
+                }
+                for (item in chapterCovers) {
+                    val ch = chapterDao.getActiveById(item.chapterId)
+                    if (ch == null || ch.comicId != comicId) {
+                        throw IllegalStateException("章节已不存在或不属于当前作品，本次未修改任何内容")
+                    }
+                    val fileName = newChapterFiles[ch.id]
+                        ?: throw IllegalStateException("章节缩略图写入状态异常，本次未修改任何内容")
+                    ch.chapterCoverFileName?.takeIf { it != fileName }?.let { oldFilesToDelete.add(it) }
+                    chapterDao.updateChapterCover(ch.id, ChapterCoverMode.CUSTOM, fileName, now)
+                }
+            }
+        } catch (e: Throwable) {
+            withContext(Dispatchers.IO) {
+                newFiles.forEach { runCatching { imageStore.deleteCover(it) } }
+            }
+            throw e
+        }
+
+        withContext(Dispatchers.IO) {
+            oldFilesToDelete.distinct().forEach { old ->
+                val ok = runCatching { imageStore.deleteCover(old) }.getOrDefault(false)
+                if (!ok) pendingDeleteCoverFiles.add(old)
+            }
+        }
+        return ArtworkSaveResult(
+            coverUpdated = cover != null,
+            detailUpdated = detail != null,
+            chapterCoversUpdated = chapterCovers.size,
+        )
     }
 
     // ---------- 图片（编辑页，作者） ----------
