@@ -70,9 +70,9 @@ sealed interface ChapterCoverEdit {
     data object AutoLegacySecondLast : ChapterCoverEdit
     /** 自动使用第一张有效图片 */
     data object AutoFirst : ChapterCoverEdit
-    /** 从本话某张图片裁剪（fileName 为 library 原图文件名） */
+    /** 从本话某张图片保存为章节缩略图（v3.54 默认原图比例；单章手动裁剪页会显式传 COVER CropSpec） */
     data class FromPage(val fileName: String, val crop: ImageStore.CropSpec = ImageStore.CropSpec()) : ChapterCoverEdit
-    /** 从手机选择独立图片并裁剪 */
+    /** 从手机选择独立图片保存为章节缩略图（默认原图比例；手动裁剪页显式传 COVER CropSpec） */
     data class FromUri(val uri: Uri, val crop: ImageStore.CropSpec = ImageStore.CropSpec()) : ChapterCoverEdit
 }
 
@@ -580,7 +580,7 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
     /**
      * 保存章节封面规则（2.1）：
      *  - 自动规则只写 chapterCoverMode，并把自选封面文件名清空；
-     *  - 自选规则先把裁剪结果写成 covers/chapter_xxx.jpg（480×640），再在一个事务里更新规则与文件名；
+     *  - 自选规则先按 edit.crop 写成 covers/chapter_xxx.jpg（默认 ORIGINAL 原图比例；手动裁剪 COVER 为 480×640），再在一个事务里更新规则与文件名；
      *  - 新设置提交成功后，才清理不再被引用的旧自选封面文件（清理失败进入待重试队列）。
      * 返回 false 表示章节不存在或图片无法读取/写入。
      */
@@ -627,7 +627,8 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
     /**
      * v3.52 批量保存章节自定义缩略图（作者）：
      *  - 所有目标章节必须属于 [comicId]，同一话不能在一批里出现两次；
-     *  - 先按默认居中裁剪把每张来源写成 480×640 的 covers/chapter_xxx.jpg（失败立即清理本次已写文件，不改数据库）；
+     *  - 先按 [crop] 把每张来源写成 covers/chapter_xxx.jpg（默认 CropSpec() = ORIGINAL 原图比例、不裁不放大，仅超 1600px 等比缩小；
+     *    显式传 COVER 时居中裁剪成 480×640）；失败立即清理本次已写文件，不改数据库；
      *  - 再在同一事务里重新校验章节仍有效且属于该作品，统一把 chapterCoverMode 更新为 CUSTOM；
      *  - 事务失败删除本次全部新封面；提交成功后才清理被替换的旧自选封面（清理失败进入待重试队列）。
      * 返回实际保存的章节数。空列表直接返回 0。
@@ -707,7 +708,8 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
     /**
      * v3.52 外部 V4 / 设置封面详情图缩略图：只替换传入的作品封面、详情图和/或章节缩略图，不动章节正文与章节顺序。
      *  - 未传入的封面 / 详情图 / 章节缩略图保持原样；
-     *  - 章节缩略图仍按 3:4（480×640）居中裁剪；书架封面沿用 1200px、详情图沿用 2000px 规则；
+     *  - v3.54：[chapterCrop] 默认 CropSpec() = ORIGINAL，章节缩略图按原图比例保存、不裁不放大，仅最长边超过 1600px 等比缩小；
+     *    显式传 COVER 时才按 3:4（480×640）居中裁剪；书架封面 / 详情图始终按原图比例，最长边上限分别为 1200px / 2000px；
      *  - 新文件全部写入成功后才进入同一个 Room 事务更新引用，失败清理本次新文件、数据库不变；
      *  - 事务提交成功后再删除被替换的旧文件（失败进入待清理队列）。
      */
@@ -716,6 +718,7 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
         cover: ChapterCoverBatchSource? = null,
         detail: ChapterCoverBatchSource? = null,
         chapterCovers: List<ChapterCoverBatchItem> = emptyList(),
+        chapterCrop: ImageStore.CropSpec = ImageStore.CropSpec(),
     ): ArtworkSaveResult {
         requireAuthor()
         if (cover == null && detail == null && chapterCovers.isEmpty()) {
@@ -752,8 +755,8 @@ class LibraryRepository(val db: AppDatabase, val imageStore: ImageStore, val pre
             for (item in chapterCovers) {
                 val saved = withContext(Dispatchers.IO) {
                     when (val src = item.source) {
-                        is ChapterCoverBatchSource.FromUri -> imageStore.saveChapterCoverFromUri(src.uri, ImageStore.CropSpec())
-                        is ChapterCoverBatchSource.FromFile -> imageStore.saveChapterCoverFromFile(src.file, ImageStore.CropSpec())
+                        is ChapterCoverBatchSource.FromUri -> imageStore.saveChapterCoverFromUri(src.uri, chapterCrop)
+                        is ChapterCoverBatchSource.FromFile -> imageStore.saveChapterCoverFromFile(src.file, chapterCrop)
                     }
                 } ?: throw IllegalStateException("有章节缩略图无法读取或保存，本次未修改任何内容")
                 newFiles.add(saved)

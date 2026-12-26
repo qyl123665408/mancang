@@ -16,13 +16,13 @@ sealed interface ChapterCoverBatchSource {
     data class FromFile(val file: File) : ChapterCoverBatchSource
 }
 
-/** 批量保存的一项：章节 + 缩略图来源（保存时统一居中裁成 3:4 480×640）。 */
+/** 批量保存的一项：章节 + 缩略图来源（v3.54 起默认按原图比例保存，也可显式传入 COVER 做 3:4 裁剪）。 */
 data class ChapterCoverBatchItem(
     val chapterId: Long,
     val source: ChapterCoverBatchSource,
 )
 
-/** 扫描结果中的一张待匹配缩略图。 */
+/** 扫描结果中的一张待匹配缩略图（width/height 为解码头得到原图宽高，用于按原图比例预览）。 */
 data class ScannedChapterCover(
     val displayName: String,
     /** ZIP 内的相对路径（多选图片为 null） */
@@ -30,6 +30,8 @@ data class ScannedChapterCover(
     /** ZIP 内所在目录，用于按文件夹名匹配话号（如「第03话」）；根目录图片为 null */
     val folderHint: String?,
     val source: ChapterCoverBatchSource,
+    val width: Int = 0,
+    val height: Int = 0,
 )
 
 data class ChapterCoverScanResult(
@@ -60,8 +62,8 @@ class BatchChapterCoverScanner(private val context: Context) {
         val out = ArrayList<ScannedChapterCover>()
         uris.forEachIndexed { index, uri ->
             val name = displayNameOf(uri) ?: "图片${index + 1}"
-            val mime = validateImageUri(uri)
-            if (mime == null) {
+            val meta = validateImageUri(uri)
+            if (meta == null) {
                 skipped++
             } else {
                 out.add(
@@ -70,6 +72,8 @@ class BatchChapterCoverScanner(private val context: Context) {
                         relativePath = null,
                         folderHint = null,
                         source = ChapterCoverBatchSource.FromUri(uri),
+                        width = meta.width,
+                        height = meta.height,
                     )
                 )
             }
@@ -171,7 +175,8 @@ class BatchChapterCoverScanner(private val context: Context) {
                             }
                         }
                     }
-                    if (bytes <= 0L || !isDecodableFile(dst)) {
+                    val size = decodeBoundsFile(dst)
+                    if (bytes <= 0L || size == null) {
                         dst.delete()
                         skipped++
                         return@forEachIndexed
@@ -184,6 +189,8 @@ class BatchChapterCoverScanner(private val context: Context) {
                             relativePath = norm,
                             folderHint = parent.ifEmpty { null },
                             source = ChapterCoverBatchSource.FromFile(dst),
+                            width = size.first,
+                            height = size.second,
                         )
                     )
                 } catch (_: Throwable) {
@@ -214,8 +221,8 @@ class BatchChapterCoverScanner(private val context: Context) {
         return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
     }
 
-    /** 校验可解码并返回 MIME；不支持 / 损坏返回 null。 */
-    private fun validateImageUri(uri: Uri): String? {
+    /** 校验可解码并返回 MIME 与原图宽高；不支持 / 损坏返回 null。 */
+    private fun validateImageUri(uri: Uri): ImageMeta? {
         return try {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
@@ -223,19 +230,21 @@ class BatchChapterCoverScanner(private val context: Context) {
             val mime = opts.outMimeType?.lowercase()
                 ?: context.contentResolver.getType(uri)?.lowercase()
                 ?: return null
-            if (mime in SUPPORTED_MIMES) mime else null
+            if (mime in SUPPORTED_MIMES) ImageMeta(mime, opts.outWidth, opts.outHeight) else null
         } catch (_: Throwable) {
             null
         }
     }
 
-    private fun isDecodableFile(file: File): Boolean {
+    private fun decodeBoundsFile(file: File): Pair<Int, Int>? {
         return try {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, opts)
-            opts.outWidth > 0 && opts.outHeight > 0
+            if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null
         } catch (_: Throwable) {
-            false
+            null
         }
     }
+
+    private data class ImageMeta(val mime: String, val width: Int, val height: Int)
 }

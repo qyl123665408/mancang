@@ -1,6 +1,6 @@
 # 漫藏多话与多 ZIP 导入对接说明
 
-适用版本为漫藏 Android 3.1.0 及以上（当前 v3.52，versionCode 14，包名 `com.mancang.shelf`）。供提供漫画图片、ZIP 或 CBZ 的软件开发者使用。
+适用版本为漫藏 Android 3.1.0 及以上（当前 v3.54，versionCode 16，包名 `com.mancang.shelf`）。供提供漫画图片、ZIP 或 CBZ 的软件开发者使用。
 
 **一次只选一本漫画，章节可以多选。** 漫藏应用内支持一批导入多话。给已有漫画追加时，可以一次选择多个 ZIP / CBZ。外部分享和 [漫藏 V1 单话接口](./漫藏V1接口对接说明.md) 每次只接收一话；从 **v3.2.0** 起，其他软件可调用 [批量追加章节接口 V2](./漫藏批量追加章节接口V2对接说明.md)，一次提交 1～200 个 ZIP/CBZ 追加到同一本已有作品（可用 `CHAPTER_NUMBERS` 逐包指定第几话并按原协议顺延，V3 则按包名话号找空位插入、不覆盖不顺延）；**v3.51** 起 V2 / V3 共用统一 `SELECT_BOOK` 规则，并支持在外部预览页「更换目标作品」；**v3.52** 起 V1 新书可带书架封面 + 详情图，另有独立的 [V4 设置封面 / 详情图 / 章节缩略图接口](./漫藏设置封面详情图与章节缩略图接口V4对接说明.md) 给已入库作品补设图片（不删书、不重导章节）。
 
@@ -153,7 +153,7 @@ output.use { writeOneBookZip(selectedBookId, checkedChapters, it) }
 - **V1 单章接口** `com.mancang.shelf.action.IMPORT_CHAPTER_V1`（组件 `com.mancang.shelf.ExternalImportActivity`）：每次一话（多张有序图片或单个单话 ZIP/CBZ），可新建作品或给已有作品插入一话；回执 `STATUS / IMAGE_COUNT / REQUEST_ID`。v3.52 新增可选 `COVER_INDEX` / `DETAIL_INDEX`（仅新建作品时把对应项保存为书架封面 / 详情图）。系统分享、用漫藏打开方式和 V1 仍按单话处理。详见 [漫藏 V1 接口对接说明](./漫藏V1接口对接说明.md)。
 - **V2 批量追加接口** `com.mancang.shelf.action.APPEND_CHAPTERS_V2`（组件 `com.mancang.shelf.ExternalBatchAppendActivity`）：一次 1～200 个 ZIP/CBZ，只操作已有作品、不新建。目标可传 `BOOK_TITLE` 或 `SELECT_BOOK=true`（v3.51 统一规则；未传标志且书名为空也进入选择页）；可用 `CHAPTER_TITLES` 覆盖话名，用 `CHAPTER_NUMBERS` 逐包指定插入第几话（**按原协议顺延已有带编号章节**，`0` 或未传追加末尾）；v3.51 预览页可「更换目标作品」并按原请求重算；通过 Activity Result 回传 `STATUS / CHAPTER_COUNT / IMAGE_COUNT / SKIPPED_CHAPTERS / MESSAGE / REQUEST_ID`。详见 [漫藏批量追加章节接口 V2 对接说明](./漫藏批量追加章节接口V2对接说明.md)。
 - **V3 一键定位导入接口** `com.mancang.shelf.action.ONE_CLICK_IMPORT_V3`（组件 `com.mancang.shelf.ExternalOneClickImportActivity`）：一次 1～200 个 ZIP/CBZ，只操作已有作品、不新建、不接收话名/位置覆盖；按每个压缩包文件名里的话号在空位插入，已有章节不移动、不改名、不顺延，冲突 / 多话包 / 无法定位项不写入。目标可传 `BOOK_TITLE` 或 `SELECT_BOOK=true`（v3.51），预览页可更换目标作品；回执字段与 V2 相同。详见 [漫藏一键定位导入接口 V3 对接说明](./漫藏一键定位导入接口V3对接说明.md)。
-- **V4 设置封面 / 详情图 / 章节缩略图接口**（v3.52 新增）`com.mancang.shelf.action.SET_BOOK_ART_V4`（组件 `com.mancang.shelf.ExternalBookArtActivity`）：只操作已有作品，不新建、不删除、不重导章节、不改正文与顺序。ClipData 顺序 `[可选封面][可选详情图][章节缩略图]`，`HAS_COVER` / `HAS_DETAIL` 标记前两项，`BOOK_TITLE` 或 `SELECT_BOOK=true` 选书，`CHAPTER_NUMBERS` 可显式指定每张缩略图的话号，不传则按文件名自动匹配；回执 `STATUS / COVER_UPDATED / DETAIL_UPDATED / CHAPTER_COVER_COUNT / REQUEST_ID / MESSAGE`。与 V1~V3 共用外部导入互斥锁。详见 [漫藏设置封面详情图与章节缩略图接口 V4 对接说明](./漫藏设置封面详情图与章节缩略图接口V4对接说明.md)。
+- **V4 设置封面 / 详情图 / 章节缩略图接口**（v3.52 新增，v3.54 新增 `CROP_MODE`）`com.mancang.shelf.action.SET_BOOK_ART_V4`（组件 `com.mancang.shelf.ExternalBookArtActivity`）：只操作已有作品，不新建、不删除、不重导章节、不改正文与顺序。ClipData 顺序 `[可选封面][可选详情图][章节缩略图]`，`HAS_COVER` / `HAS_DETAIL` 标记前两项，`BOOK_TITLE` 或 `SELECT_BOOK=true` 选书，`CHAPTER_NUMBERS` 可显式指定每张缩略图的话号，不传则按文件名自动匹配；v3.54 起 `CROP_MODE=ORIGINAL`（默认，原图比例不裁不放大）或 `COVER`（3:4 居中裁剪 480×640），封面 / 详情图始终按原图比例保存（上限 1200 / 2000）；回执 `STATUS / COVER_UPDATED / DETAIL_UPDATED / CHAPTER_COVER_COUNT / REQUEST_ID / MESSAGE`。与 V1~V3 共用外部导入互斥锁。详见 [漫藏设置封面详情图与章节缩略图接口 V4 对接说明](./漫藏设置封面详情图与章节缩略图接口V4对接说明.md)。
 
 | 外部发送内容 | 普通分享 / 打开方式 / V1 的行为 | V2（v3.2.0+，v3.51 统一选书与换目标） | V3（v3.5.0+，v3.51 统一选书与换目标） |
 |---|---|---|---|

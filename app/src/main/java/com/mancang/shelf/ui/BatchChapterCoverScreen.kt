@@ -28,6 +28,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -88,7 +89,8 @@ private fun ScannedChapterCover.previewModel(): Any = when (val s = source) {
  *  - 支持一次多选图片（JPG / PNG / 静态 WebP）或选择一个缩略图 ZIP/CBZ；
  *  - 按文件名 / ZIP 内文件夹名 / 章节名自动匹配话号，可逐张「更换」手动指定或移除；
  *  - 同一话被多张图片指向时标为冲突且不会保存；未匹配项不会保存；
- *  - 保存时统一居中裁剪为 3:4（480×640），整批单事务提交，失败不改任何章节。
+ *  - v3.54：默认「原图比例」保存（不裁剪、不放大，超过 1600px 才等比缩小），可切换「3:4 裁剪」（480×640）；
+ *    整批单事务提交，失败不改任何章节。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,6 +115,7 @@ fun BatchChapterCoverScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var savedCount by remember { mutableStateOf<Int?>(null) }
+    var cropMode by remember { mutableStateOf(ImageStore.CropMode.ORIGINAL) }
 
     fun clearTemp() {
         runCatching { tempRoot.deleteRecursively() }
@@ -258,7 +261,13 @@ fun BatchChapterCoverScreen(
             busy = true
             busyLabel = "正在保存 ${items.size} 章缩略图…"
             error = null
-            val res = runCatching { repo.saveChapterCoversBatch(comicId, items) }
+            val res = runCatching {
+                repo.saveChapterCoversBatch(
+                    comicId,
+                    items,
+                    crop = ImageStore.CropSpec(mode = cropMode),
+                )
+            }
             busy = false
             busyLabel = ""
             res.onSuccess { savedCount = it }
@@ -404,9 +413,34 @@ fun BatchChapterCoverScreen(
                             Text(
                                 "支持「第01话.jpg」「01.png」「Chapter 1.webp」等文件名；ZIP 还可以用目录匹配（如「第01话/封面.jpg」）。" +
                                     "不能识别或同一话冲突的条目不会保存，可逐张点「更换」手动指定章节。\n" +
-                                    "保存时统一居中裁成 3:4（480×640），只替换章节缩略图，不改正文图片；作品已存在的章数 ${chapters.size} 话。",
+                                    "只替换章节缩略图，不改正文图片；作品已存在的章数 ${chapters.size} 话。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text("保存模式", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                FilterChip(
+                                    selected = cropMode == ImageStore.CropMode.ORIGINAL,
+                                    onClick = { cropMode = ImageStore.CropMode.ORIGINAL },
+                                    enabled = !busy,
+                                    label = { Text("原图比例（默认）") },
+                                )
+                                FilterChip(
+                                    selected = cropMode == ImageStore.CropMode.COVER,
+                                    onClick = { cropMode = ImageStore.CropMode.COVER },
+                                    enabled = !busy,
+                                    label = { Text("3:4 裁剪") },
+                                )
+                            }
+                            Text(
+                                if (cropMode == ImageStore.CropMode.ORIGINAL) {
+                                    "原图比例：不裁剪、不拉伸、不放大；535×360 / 260×360 / 520×180 等按原尺寸保存，仅最长边超过 1600px 时等比缩小。"
+                                } else {
+                                    "3:4 裁剪：居中裁剪为 480×640（手动单章裁剪页可继续缩放 / 平移调整）。"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
@@ -468,15 +502,26 @@ fun BatchChapterCoverScreen(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                         ) {
                             Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    Modifier.width(48.dp).aspectRatio(0.75f).clip(RoundedCornerShape(6.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                                ) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context).data(src.previewModel).crossfade(true).build(),
+                                if (cropMode == ImageStore.CropMode.COVER) {
+                                    Box(
+                                        Modifier.width(48.dp).aspectRatio(0.75f).clip(RoundedCornerShape(6.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    ) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context).data(src.previewModel).crossfade(true).build(),
+                                            contentDescription = "缩略图预览",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                } else {
+                                    OriginalRatioImage(
+                                        model = src.previewModel,
+                                        height = 48.dp,
+                                        maxWidth = 140.dp,
+                                        minWidth = 24.dp,
+                                        knownSize = src.scanned.width.takeIf { it > 0 }?.let { it to src.scanned.height },
                                         contentDescription = "缩略图预览",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
                                     )
                                 }
                                 Spacer(Modifier.width(10.dp))
@@ -622,7 +667,7 @@ fun BatchChapterCoverScreen(
         AlertDialog(
             onDismissRequest = {},
             title = { Text("保存完成") },
-            text = { Text("已为 $count 章保存自定义缩略图。返回详情页即可看到新的目录缩略图；打开单章封面页也可以继续调整裁剪。") },
+            text = { Text("已为 $count 章保存自定义缩略图。返回详情页即可看到新的目录缩略图；打开单章封面页也可以继续调整或改为 3:4 手动裁剪。") },
             confirmButton = {
                 TextButton(onClick = {
                     savedCount = null

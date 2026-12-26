@@ -238,12 +238,12 @@ fun ComicEditorScreen(
                 }
 
                 // ---------- 书架封面 ----------
-                SectionLabel("书架封面（3:4 竖图，用于书架与全部漫画列表）")
+                SectionLabel("书架封面（按原图比例保存，最长边上限 1200px，不裁剪不放大）")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     DraftPreviewBox(
                         model = shelfModel,
                         modifier = Modifier.width(118.dp).aspectRatio(0.75f),
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         emptyHint = "未设置\n将使用第一话首图",
                     )
                     Spacer(Modifier.width(16.dp))
@@ -264,11 +264,11 @@ fun ComicEditorScreen(
                 }
 
                 // ---------- 详情大图 ----------
-                SectionLabel("详情大图（5:4 横图，用于详情页顶部大图；不设置则回退书架封面 / 第一话首图）")
+                SectionLabel("详情大图（按原图比例保存，最长边上限 2000px；用于详情页顶部大图；不设置则回退书架封面 / 第一话首图）")
                 DraftPreviewBox(
                     model = detailModel,
                     modifier = Modifier.fillMaxWidth().aspectRatio(1.25f),
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     emptyHint = "未设置详情大图\n详情页将回退显示书架封面或第一话首图",
                 )
                 Spacer(Modifier.height(8.dp))
@@ -419,7 +419,7 @@ private fun DraftDetailPreview(
                         AsyncImage(
                             model = ImageRequest.Builder(context).data(detailModel).crossfade(true).build(),
                             contentDescription = "详情大图预览",
-                            contentScale = ContentScale.Crop,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier.matchParentSize(),
                         )
                     }
@@ -489,7 +489,7 @@ private fun DraftDetailPreview(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        CoverImage(thumb, Modifier.width(36.dp).aspectRatio(0.75f))
+                        ChapterThumbnail(thumb, height = 48.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(

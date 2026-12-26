@@ -3,6 +3,8 @@ package com.mancang.shelf.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
@@ -27,8 +30,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -47,8 +53,11 @@ import com.mancang.shelf.data.ChapterWithInfo
 import com.mancang.shelf.data.ComicCard
 import com.mancang.shelf.data.ComicEntity
 import com.mancang.shelf.data.ImageStore
+import com.mancang.shelf.util.ChapterThumbLayout
 import java.io.File
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** 取全局依赖容器。 */
 @Composable
@@ -200,12 +209,12 @@ fun ComicInfoDialog(
     )
 }
 
-/** 封面图：优先自定义封面，其次第一话第一张图的缩略图。 */
+/** 封面图：优先自定义封面，其次第一话第一张图的缩略图。v3.54 默认 ContentScale.Fit，完整显示原图不裁切。 */
 @Composable
 fun CoverImage(
     file: File?,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop,
+    contentScale: ContentScale = ContentScale.Fit,
 ) {
     val shape = RoundedCornerShape(12.dp)
     val base = modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceVariant)
@@ -226,6 +235,93 @@ fun CoverImage(
             )
         }
     }
+}
+
+/** 读取图片宽高（仅解码头信息）；[knownSize] 已提供时直接使用，不再读文件。 */
+@Composable
+private fun rememberImageBounds(model: Any?, knownSize: Pair<Int, Int>?): State<Pair<Int, Int>?> {
+    val initial = knownSize?.takeIf { it.first > 0 && it.second > 0 }
+    val context = LocalContext.current
+    val key = when (model) {
+        is File -> "${model.absolutePath}|${model.length()}|${model.lastModified()}"
+        is Uri -> model.toString()
+        else -> null
+    }
+    val state = produceState<Pair<Int, Int>?>(initialValue = initial, key1 = key, key2 = initial) {
+        if (value != null || model == null) return@produceState
+        value = withContext(Dispatchers.IO) {
+            try {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                when (model) {
+                    is File -> if (model.exists()) BitmapFactory.decodeFile(model.absolutePath, opts)
+                    is Uri -> context.contentResolver.openInputStream(model)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                }
+                if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+    return state
+}
+
+/**
+ * v3.54 原图比例图片：固定高度 [height]，宽度按原图宽高比自适应（限制在 [minWidth]..[maxWidth]），
+ * 内容使用 ContentScale.Fit 完整显示，不裁剪、不拉伸。宽高未知时按旧 3:4 竖图宽度占位，读取头部尺寸后自动调整。
+ */
+@Composable
+fun OriginalRatioImage(
+    model: Any?,
+    modifier: Modifier = Modifier,
+    height: Dp = 48.dp,
+    maxWidth: Dp = 140.dp,
+    minWidth: Dp = 24.dp,
+    knownSize: Pair<Int, Int>? = null,
+    contentDescription: String? = null,
+    shape: RoundedCornerShape = RoundedCornerShape(6.dp),
+) {
+    val bounds by rememberImageBounds(model, knownSize)
+    val measured = bounds
+    val maxW = maxWidth.value.coerceAtLeast(minWidth.value.coerceAtLeast(1f))
+    val widthDp = if (measured != null && measured.first > 0 && measured.second > 0) {
+        ChapterThumbLayout.widthDpFor(measured.first, measured.second, height.value, minWidth.value, maxW)
+    } else {
+        (height.value * ChapterThumbLayout.FALLBACK_ASPECT).coerceIn(minWidth.value.coerceAtLeast(1f), maxW)
+    }
+    val base = modifier.height(height).width(widthDp.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant)
+    if (model != null) {
+        AsyncImage(
+            model = ImageRequest.Builder(LocalContext.current).data(model).crossfade(true).build(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Fit,
+            modifier = base,
+        )
+    } else {
+        Box(base, contentAlignment = Alignment.Center) {
+            Icon(
+                Icons.Default.Menu,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/** 章节列表缩略图：固定 48dp 行高，宽度随原图比例自适应，完整显示竖图 / 横图 / 双页跨页。 */
+@Composable
+fun ChapterThumbnail(
+    file: File?,
+    height: Dp = ChapterThumbLayout.ROW_HEIGHT_DP.dp,
+    contentDescription: String? = "章节缩略图",
+) {
+    OriginalRatioImage(
+        model = file,
+        height = height,
+        maxWidth = ChapterThumbLayout.MAX_WIDTH_DP.dp,
+        minWidth = ChapterThumbLayout.MIN_WIDTH_DP.dp,
+        contentDescription = contentDescription,
+    )
 }
 
 fun coverFileFor(card: ComicCard, imageStore: ImageStore): File? =

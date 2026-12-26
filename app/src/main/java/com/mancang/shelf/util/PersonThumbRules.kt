@@ -34,7 +34,7 @@ data class PersonBox(
 data class CropRectPx(val left: Int, val top: Int, val width: Int, val height: Int)
 
 object PersonThumbRules {
-    const val ALGO_VERSION = "person_v2"
+    const val ALGO_VERSION = "person_v3"
     const val OUTPUT_WIDTH = 480
     const val OUTPUT_HEIGHT = 640
     const val OUTPUT_RATIO = OUTPUT_WIDTH.toFloat() / OUTPUT_HEIGHT.toFloat() // 0.75 = 3:4

@@ -3,9 +3,10 @@ package com.mancang.shelf.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.BitmapRegionDecoder
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
-import android.os.Build
 import com.mancang.shelf.util.CropRectPx
 import com.mancang.shelf.util.PersonThumbRules
 import kotlinx.coroutines.Dispatchers
@@ -16,7 +17,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.coroutines.coroutineContext
-import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * 3.4 人物优先章节缩略图服务（派生缓存，独立目录 files/thumbs/chapter_auto/，不入备份）：
@@ -114,33 +115,55 @@ class ChapterAutoThumbService(context: Context, private val imageStore: ImageSto
         return opts.outWidth to opts.outHeight
     }
 
-    /** 从原图按区域解码（不整页解码超长图），裁出 crop 并缩放到 480×640 JPEG（质量 88），原子写入 out。 */
+    /**
+     * 从原图按区域取图并铺满 480×640 JPEG（质量 88），原子写入 out。
+     * 用 BitmapFactory 解码（与人物检测同一坐标系），再按源/目标矩形绘制到白底画布，
+     * 避免 BitmapRegionDecoder 在 EXIF 方向 / 越界区域上产生透明补边导致缩略图只剩右下角。
+     */
     private fun renderCrop(file: File, crop: CropRectPx, out: File): Boolean {
         val tmp = File(out.parentFile, out.name + ".tmp")
-        var decoder: BitmapRegionDecoder? = null
-        var region: Bitmap? = null
-        var scaled: Bitmap? = null
+        var decoded: Bitmap? = null
+        var output: Bitmap? = null
         return try {
-            decoder = if (Build.VERSION.SDK_INT >= 31) {
-                BitmapRegionDecoder.newInstance(file.absolutePath)
-            } else {
-                @Suppress("DEPRECATION")
-                BitmapRegionDecoder.newInstance(file.absolutePath, false)
-            }
-            if (decoder == null) return false
-            val rect = Rect(crop.left, crop.top, crop.left + crop.width, crop.top + crop.height)
-            val scaleNeeded = min(crop.width / PersonThumbRules.OUTPUT_WIDTH.toFloat(), crop.height / PersonThumbRules.OUTPUT_HEIGHT.toFloat())
+            val bounds = decodeBounds(file) ?: return false
+            val maxSide = 1600
             var sample = 1
-            while (sample * 2 <= scaleNeeded) sample *= 2
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+            var longest = maxOf(bounds.first, bounds.second)
+            while (longest / 2 >= maxSide) {
+                sample *= 2
+                longest /= 2
             }
-            region = decoder.decodeRegion(rect, opts) ?: return false
-            scaled = Bitmap.createScaledBitmap(region, PersonThumbRules.OUTPUT_WIDTH, PersonThumbRules.OUTPUT_HEIGHT, true)
+            decoded = BitmapFactory.decodeFile(
+                file.absolutePath,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                },
+            ) ?: return false
+            val sx = decoded.width.toFloat() / bounds.first
+            val sy = decoded.height.toFloat() / bounds.second
+            val left = (crop.left * sx).coerceIn(0f, decoded.width - 1f)
+            val top = (crop.top * sy).coerceIn(0f, decoded.height - 1f)
+            val right = ((crop.left + crop.width) * sx).coerceIn(left + 1f, decoded.width.toFloat())
+            val bottom = ((crop.top + crop.height) * sy).coerceIn(top + 1f, decoded.height.toFloat())
+            val srcLeft = left.roundToInt().coerceIn(0, decoded.width - 1)
+            val srcTop = top.roundToInt().coerceIn(0, decoded.height - 1)
+            val srcRight = right.roundToInt().coerceIn(srcLeft + 1, decoded.width)
+            val srcBottom = bottom.roundToInt().coerceIn(srcTop + 1, decoded.height)
+            val src = Rect(srcLeft, srcTop, srcRight, srcBottom)
+            val outBmp = Bitmap.createBitmap(PersonThumbRules.OUTPUT_WIDTH, PersonThumbRules.OUTPUT_HEIGHT, Bitmap.Config.ARGB_8888)
+            output = outBmp
+            val canvas = Canvas(outBmp)
+            canvas.drawColor(Color.WHITE)
+            canvas.drawBitmap(
+                decoded,
+                src,
+                Rect(0, 0, PersonThumbRules.OUTPUT_WIDTH, PersonThumbRules.OUTPUT_HEIGHT),
+                Paint(Paint.FILTER_BITMAP_FLAG),
+            )
             val okWrite = runCatching {
                 FileOutputStream(tmp).use { fos ->
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+                    outBmp.compress(Bitmap.CompressFormat.JPEG, 88, fos)
                     fos.flush()
                 }
             }.isSuccess
@@ -158,9 +181,8 @@ class ChapterAutoThumbService(context: Context, private val imageStore: ImageSto
             runCatching { tmp.delete() }
             false
         } finally {
-            runCatching { scaled?.recycle() }
-            runCatching { region?.recycle() }
-            runCatching { decoder?.recycle() }
+            runCatching { output?.recycle() }
+            runCatching { decoded?.recycle() }
         }
     }
 

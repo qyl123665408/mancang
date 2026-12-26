@@ -10,6 +10,8 @@ import java.io.IOException
 data class ScannedExternalArtFile(
     val displayName: String,
     val file: File,
+    val width: Int = 0,
+    val height: Int = 0,
 )
 
 data class ExternalBookArtScanOutcome(
@@ -71,7 +73,7 @@ class ExternalBookArtScanner(private val context: Context) {
                 if (mime != null && mime !in SUPPORTED_MIMES) {
                     throw ArtScanFailure("${label}「$displayName」格式不支持（${opts.outMimeType}），仅支持 JPG / PNG / 静态 WebP")
                 }
-                return ScannedExternalArtFile(displayName, dst)
+                return ScannedExternalArtFile(displayName, dst, opts.outWidth, opts.outHeight)
             } catch (e: ArtScanFailure) {
                 runCatching { dst.delete() }
                 throw e

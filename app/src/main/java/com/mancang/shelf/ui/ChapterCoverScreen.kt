@@ -101,9 +101,9 @@ private fun CoverChoice.supportsCrop(): Boolean = this is CoverChoice.Page || th
 
 /**
  * 章节封面设置页（2.1，仅作者）：
- *  - 3:4 预览 + 目录行小样；规则默认「自动使用倒数第二张有效图片」，另有「自动使用第一张」「从本话选图裁剪」「从手机选独立图裁剪」；
- *  - 裁剪：双指缩放 / 拖动平移（限制在 3:4 框内不露白边）、放大 / 缩小 / 重置按钮；保存后按同一 CropSpec 生成 480×640 独立封面文件；
- *  - 「恢复默认」= 选择自动倒数第二张（保存后生效）；「取消」直接返回不写入；
+ *  - 自动规则与已保存自选封面按原图比例预览（不裁剪）；从本话选图 / 手机选图进入手动裁剪（COVER）：
+ *    3:4 预览框内双指缩放 / 拖动平移（限制不露白边）、放大 / 缩小 / 重置按钮，保存 480×640 独立封面文件；
+ *  - 「恢复默认」= 选择自动人物优先（保存后生效）；「取消」直接返回不写入；
  *  - 保存失败给出原因并保留当前选择，可重试。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -180,7 +180,12 @@ fun ChapterCoverScreen(
         panY = panY.coerceIn(-maxPanYFor(nz), maxPanYFor(nz))
     }
 
-    fun cropSpec() = ImageStore.CropSpec(zoom.coerceIn(1f, 5f), panX.coerceIn(-maxPanXFor(zoom), maxPanXFor(zoom)), panY.coerceIn(-maxPanYFor(zoom), maxPanYFor(zoom)))
+    fun cropSpec() = ImageStore.CropSpec(
+        zoom = zoom.coerceIn(1f, 5f),
+        panX = panX.coerceIn(-maxPanXFor(zoom), maxPanXFor(zoom)),
+        panY = panY.coerceIn(-maxPanYFor(zoom), maxPanYFor(zoom)),
+        mode = ImageStore.CropMode.COVER,
+    )
 
     fun save() {
         if (saving) return
@@ -260,11 +265,11 @@ fun ChapterCoverScreen(
             !autoPersonChecked -> "自动 · 人物优先（正在从倒数第二张起逐张查找人物…）"
             else -> "自动 · 人物优先（未找到合适人物，回退倒数第二张无裁剪）"
         }
-        is CoverChoice.AutoSecond -> if (autoSecondPage == null) "暂无图片（占位）" else "自动 · 倒数第二张（旧规则，不检测人物；第 ${validPages.indexOf(autoSecondPage) + 1} 张）"
-        is CoverChoice.AutoFirst -> if (autoFirstPage == null) "暂无图片（占位）" else "自动 · 第一张"
-        is CoverChoice.Page -> "自选 · 本话第 ${pages.indexOfFirst { it.fileName == c.fileName } + 1} 张（可裁剪）"
-        is CoverChoice.UriImg -> "自选 · 手机图片（可裁剪）"
-        is CoverChoice.SavedCustom -> "自选封面（已保存）"
+        is CoverChoice.AutoSecond -> if (autoSecondPage == null) "暂无图片（占位）" else "自动 · 倒数第二张（旧规则，不检测人物，原图比例显示；第 ${validPages.indexOf(autoSecondPage) + 1} 张）"
+        is CoverChoice.AutoFirst -> if (autoFirstPage == null) "暂无图片（占位）" else "自动 · 第一张（原图比例显示）"
+        is CoverChoice.Page -> "自选 · 本话第 ${pages.indexOfFirst { it.fileName == c.fileName } + 1} 张（3:4 手动裁剪）"
+        is CoverChoice.UriImg -> "自选 · 手机图片（3:4 手动裁剪）"
+        is CoverChoice.SavedCustom -> "自选封面（已保存，原图比例）"
     }
 
     Scaffold(
@@ -387,29 +392,27 @@ fun ChapterCoverScreen(
                         }
                     }
 
-                    // ---------- 3:4 预览 ----------
+                    // ---------- 预览：手动裁剪为 3:4；自动 / 已保存自选按原图比例 ----------
+                    val cropping = choice.supportsCrop()
                     Text(
-                        "预览（3:4）",
+                        if (cropping) "预览（3:4 手动裁剪）" else "预览（原图比例）",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
                     )
                     Row(verticalAlignment = Alignment.Top) {
-                        val cropping = choice.supportsCrop()
-                        BoxWithConstraints(
-                            Modifier.width(170.dp).aspectRatio(0.75f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-                        ) {
-                            if (previewModel == null) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text("暂无图片\n显示占位图", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            } else {
-                                val wPx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
-                                val hPx = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(1f)
-                                val maxPanX = maxPanXFor(zoom)
-                                val maxPanY = maxPanYFor(zoom)
-                                if (cropping) {
+                        if (cropping) {
+                            BoxWithConstraints(
+                                Modifier.width(170.dp).aspectRatio(0.75f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                            ) {
+                                if (previewModel == null) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Text("暂无图片\n显示占位图", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                } else {
+                                    val wPx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+                                    val hPx = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(1f)
                                     Box(
                                         Modifier.fillMaxSize().pointerInput(wPx, hPx, aspect) {
                                             detectTransformGestures { centroid, pan, zoomChange, _ ->
@@ -428,41 +431,63 @@ fun ChapterCoverScreen(
                                             }
                                         },
                                     )
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context).data(previewModel).crossfade(false).build(),
+                                        contentDescription = "章节封面预览",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                                            val maxPanX = maxPanXFor(zoom)
+                                            val maxPanY = maxPanYFor(zoom)
+                                            scaleX = zoom
+                                            scaleY = zoom
+                                            translationX = panX.coerceIn(-maxPanX, maxPanX) * wPx
+                                            translationY = panY.coerceIn(-maxPanY, maxPanY) * hPx
+                                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                            clip = true
+                                        },
+                                    )
                                 }
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context).data(previewModel).crossfade(false).build(),
-                                    contentDescription = "章节封面预览",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize().graphicsLayer {
-                                        scaleX = if (cropping) zoom else 1f
-                                        scaleY = if (cropping) zoom else 1f
-                                        translationX = if (cropping) panX.coerceIn(-maxPanX, maxPanX) * wPx else 0f
-                                        translationY = if (cropping) panY.coerceIn(-maxPanY, maxPanY) * hPx else 0f
-                                        transformOrigin = TransformOrigin(0.5f, 0.5f)
-                                        clip = true
-                                    },
-                                )
                             }
+                        } else {
+                            OriginalRatioImage(
+                                model = previewFile,
+                                height = 170.dp,
+                                maxWidth = 190.dp,
+                                minWidth = 80.dp,
+                                contentDescription = "章节封面预览",
+                                shape = RoundedCornerShape(10.dp),
+                            )
                         }
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Text("目录行小样", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(6.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.width(42.dp).aspectRatio(0.75f).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                                    if (previewModel != null) {
-                                        AsyncImage(
-                                            model = ImageRequest.Builder(context).data(previewModel).crossfade(false).build(),
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize().graphicsLayer {
-                                                scaleX = if (cropping) zoom else 1f
-                                                scaleY = if (cropping) zoom else 1f
-                                                transformOrigin = TransformOrigin(0.5f, 0.5f)
-                                                clip = true
-                                            },
-                                        )
+                                if (cropping) {
+                                    Box(Modifier.width(42.dp).aspectRatio(0.75f).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                                        if (previewModel != null) {
+                                            AsyncImage(
+                                                model = ImageRequest.Builder(context).data(previewModel).crossfade(false).build(),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize().graphicsLayer {
+                                                    scaleX = zoom
+                                                    scaleY = zoom
+                                                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                                    clip = true
+                                                },
+                                            )
+                                        }
                                     }
+                                } else {
+                                    OriginalRatioImage(
+                                        model = previewFile,
+                                        height = 48.dp,
+                                        maxWidth = 140.dp,
+                                        minWidth = 24.dp,
+                                        contentDescription = null,
+                                        shape = RoundedCornerShape(4.dp),
+                                    )
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
@@ -485,6 +510,9 @@ fun ChapterCoverScreen(
                                     OutlinedButton(onClick = { setZoom(1f); panX = 0f; panY = 0f }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(34.dp)) { Text("重置", fontSize = 12.sp) }
                                 }
                                 Text("缩放 ${"%.2f".format(zoom)}×", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                            } else {
+                                Spacer(Modifier.height(6.dp))
+                                Text("按原图比例完整显示，不裁剪、不拉伸", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -506,7 +534,7 @@ fun ChapterCoverScreen(
                     )
                     ChoiceRow(
                         title = "自动使用第一张有效图片",
-                        subtitle = "适合希望目录封面始终是第一张的作品",
+                        subtitle = "适合希望目录封面始终是第一张的作品（不裁剪，按原图比例显示）",
                         selected = choice is CoverChoice.AutoFirst,
                         enabled = !saving,
                         onClick = { choice = CoverChoice.AutoFirst },
@@ -519,14 +547,14 @@ fun ChapterCoverScreen(
                         onClick = { choice = CoverChoice.AutoSecond },
                     )
                     ChoiceRow(
-                        title = "从本话选择图片并裁剪",
-                        subtitle = if (pages.isEmpty()) "这一话还没有图片" else "共 ${pages.size} 张可选，可缩放与移动裁剪为 3:4",
+                        title = "从本话选择图片并裁剪（3:4 手动模式）",
+                        subtitle = if (pages.isEmpty()) "这一话还没有图片" else "共 ${pages.size} 张可选，可缩放与移动裁剪为 3:4（480×640）",
                         selected = choice is CoverChoice.Page,
                         enabled = !saving && pages.isNotEmpty(),
                         onClick = { showPagePicker = true },
                     )
                     ChoiceRow(
-                        title = "从手机选择独立图片并裁剪",
+                        title = "从手机选择独立图片并裁剪（3:4 手动模式）",
                         subtitle = "导入一份独立的 3:4 封面（480×640），不影响本话正文",
                         selected = choice is CoverChoice.UriImg,
                         enabled = !saving,
@@ -542,7 +570,7 @@ fun ChapterCoverScreen(
                         )
                     }
                     Text(
-                        "保存后立即生效：详情页目录与章节目录行都会使用新的章节封面；备份只包含封面规则与自选封面文件（人物裁剪图是本地派生缓存，不入备份，可按当前图片自动重建）。",
+                        "保存后立即生效：详情页目录与章节目录行会按原图比例完整显示新的章节封面；手动 3:4 裁剪模式仍生成 480×640。备份只包含封面规则与自选封面文件（人物裁剪图是本地派生缓存，不入备份，可按当前图片自动重建）。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp, bottom = 24.dp),

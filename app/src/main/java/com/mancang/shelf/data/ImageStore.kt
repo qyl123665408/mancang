@@ -7,6 +7,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.mancang.shelf.util.CropGeometry
+import com.mancang.shelf.util.OriginalImageSizing
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
@@ -19,8 +21,9 @@ import java.util.UUID
  * 目录结构：
  *   files/library/{uuid}.{jpg|png|webp}   原图
  *   files/thumbs/{uuid}.jpg               缩略图（最长边 480px）
- *   files/covers/cover_{id}.jpg           书架封面（最长边 1200px，竖版 3:4）
- *   files/covers/detail_{id}.jpg          详情大图（最长边 2000px，横版 5:4），2.0 新增，与书架封面同目录
+ *   files/covers/cover_{id}.jpg           书架封面（最长边上限 1200px；不超过上限保持原比例原尺寸，不裁剪不放大）
+ *   files/covers/detail_{id}.jpg          详情大图（最长边上限 2000px；不超过上限保持原比例原尺寸，不裁剪不放大）
+ *   files/covers/chapter_{id}.jpg         自选章节封面（默认 ORIGINAL：不裁剪，最长边上限 1600px 等比缩小；手动裁剪 COVER：480×640）
  */
 class ImageStore(private val context: Context) {
     val libraryDir = File(context.filesDir, "library")
@@ -34,8 +37,20 @@ class ImageStore(private val context: Context) {
         listOf(libraryDir, thumbDir, coverDir, importJobsDir).forEach { if (!it.exists()) it.mkdirs() }
     }
 
-    /** 裁剪参数：3:4 预览框内的缩放倍数（1..5）与相对预览框宽高的平移比例（-0.5..0.5）。 */
-    data class CropSpec(val zoom: Float = 1f, val panX: Float = 0f, val panY: Float = 0f)
+    /** 章节封面保存模式：ORIGINAL = 原图比例（不裁剪、不放大、超上限才等比缩小）；COVER = 3:4 手动裁剪（480×640）。 */
+    enum class CropMode { ORIGINAL, COVER }
+
+    /**
+     * 章节封面参数（v3.54 起默认 ORIGINAL）：
+     *  - ORIGINAL：忽略 zoom / panX / panY，完全保留原图比例与像素，最长边超过上限才等比缩小；
+     *  - COVER：3:4 预览框内的缩放倍数（1..5）与相对预览框宽高的平移比例（-0.5..0.5），输出 outW × outH。
+     */
+    data class CropSpec(
+        val zoom: Float = 1f,
+        val panX: Float = 0f,
+        val panY: Float = 0f,
+        val mode: CropMode = CropMode.ORIGINAL,
+    )
 
     fun pageFile(fileName: String): File = File(libraryDir, fileName)
 
@@ -183,7 +198,10 @@ class ImageStore(private val context: Context) {
         return sample
     }
 
-    /** 从选择器返回的 Uri 保存自定义封面（书架封面最长边 1200px；详情大图传 maxSize = 2000、prefix = "detail_"）。 */
+    /**
+     * 从选择器返回的 Uri 保存自定义封面（书架封面最长边上限 1200px；详情大图传 maxSize = 2000、prefix = "detail_"）。
+     * v3.54：按原图比例保存，不裁剪、不拉伸、不放大；只有最长边超过 maxSize 时才等比缩小到 maxSize。
+     */
     fun saveCoverFromUri(uri: Uri, maxSize: Int = 1200, prefix: String = "cover_"): String? {
         val dst = File(coverDir, newName(prefix, "jpg"))
         return try {
@@ -194,7 +212,7 @@ class ImageStore(private val context: Context) {
             val bmp = context.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
             } ?: return null
-            val ok = writeCoverBitmap(bmp, dst)
+            val ok = writeCoverBitmap(bmp, dst, maxSize)
             bmp.recycle()
             if (ok) dst.name else {
                 dst.delete()
@@ -206,7 +224,7 @@ class ImageStore(private val context: Context) {
         }
     }
 
-    /** 把 library 里的某张漫画图片复制一份作为封面（原图之后被删除也不影响封面）。 */
+    /** 把 library 里的某张漫画图片复制一份作为封面（原图之后被删除也不影响封面）；v3.54 按原图比例保存，仅超上限等比缩小。 */
     fun saveCoverFromFile(src: File, maxSize: Int = 1200, prefix: String = "cover_"): String? {
         if (!src.exists()) return null
         val dst = File(coverDir, newName(prefix, "jpg"))
@@ -218,7 +236,7 @@ class ImageStore(private val context: Context) {
                 src.absolutePath,
                 BitmapFactory.Options().apply { inSampleSize = sample },
             ) ?: return null
-            val ok = writeCoverBitmap(bmp, dst)
+            val ok = writeCoverBitmap(bmp, dst, maxSize)
             if (ok) dst.name else {
                 dst.delete()
                 null
@@ -296,17 +314,36 @@ class ImageStore(private val context: Context) {
     }
 
     /**
-     * 2.1 章节封面裁剪：把源图按 3:4 预览框（宽 outW × 高 outH，默认 480×640）裁剪成独立 JPEG 存入 covers/（chapter_ 前缀）。
-     * 预览框内显示规则：ContentScale.Crop 居中铺满 × zoom，再按 (panX × outW, panY × outH) 平移。
+     * 章节封面保存（v3.54）：
+     *  - [CropMode.ORIGINAL]（默认）：原图比例优先，不裁剪、不拉伸、不放大；535×360 / 260×360 / 520×180 等按原尺寸保存，
+     *    只有最长边超过 [maxOriginalSide]（默认 1600px）时才等比缩小到 1600px；
+     *  - [CropMode.COVER]：按 3:4 预览框（宽 [outW] × 高 [outH]，默认 480×640）裁剪，支持 zoom / panX / panY。
      * 返回新文件名；源图无法解码或写入失败返回 null。
      */
-    fun saveChapterCoverFromFile(src: File, crop: CropSpec = CropSpec(), outW: Int = 480, outH: Int = 640): String? {
+    fun saveChapterCoverFromFile(
+        src: File,
+        crop: CropSpec = CropSpec(),
+        outW: Int = 480,
+        outH: Int = 640,
+        maxOriginalSide: Int = 1600,
+    ): String? {
         if (!src.exists()) return null
-        return writeCropped({ decodeSampledFile(src, 1600) }, crop, outW, outH)
+        return when (crop.mode) {
+            CropMode.COVER -> writeCropped({ decodeSampledFile(src, 1600) }, crop, outW, outH)
+            CropMode.ORIGINAL -> writeOriginal({ decodeSampledFile(src, maxOriginalSide) }, maxOriginalSide)
+        }
     }
 
-    fun saveChapterCoverFromUri(uri: Uri, crop: CropSpec = CropSpec(), outW: Int = 480, outH: Int = 640): String? =
-        writeCropped({ decodeSampledUri(uri, 1600) }, crop, outW, outH)
+    fun saveChapterCoverFromUri(
+        uri: Uri,
+        crop: CropSpec = CropSpec(),
+        outW: Int = 480,
+        outH: Int = 640,
+        maxOriginalSide: Int = 1600,
+    ): String? = when (crop.mode) {
+        CropMode.COVER -> writeCropped({ decodeSampledUri(uri, 1600) }, crop, outW, outH)
+        CropMode.ORIGINAL -> writeOriginal({ decodeSampledUri(uri, maxOriginalSide) }, maxOriginalSide)
+    }
 
     private fun decodeSampledFile(file: File, maxDim: Int): Bitmap? {
         val bounds = readBounds(file) ?: return null
@@ -324,22 +361,53 @@ class ImageStore(private val context: Context) {
         }
     }
 
+    /** 原图模式：只有超过 [maxSide] 才等比缩小，绝不放大、不裁剪；JPEG 95 尽量保留清晰度。 */
+    private fun writeOriginal(loader: () -> Bitmap?, maxSide: Int): String? {
+        val dst = File(coverDir, newName("chapter_", "jpg"))
+        var src: Bitmap? = null
+        var scaled: Bitmap? = null
+        var out: Bitmap? = null
+        return try {
+            src = loader() ?: return null
+            val (w, h) = OriginalImageSizing.fitWithin(src.width, src.height, maxSide)
+            if (w <= 0 || h <= 0) return null
+            val draw = if (w == src.width && h == src.height) {
+                src
+            } else {
+                Bitmap.createScaledBitmap(src, w, h, true).also { scaled = it }
+            }
+            val outBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            out = outBmp
+            val canvas = Canvas(outBmp)
+            canvas.drawColor(Color.WHITE)
+            canvas.drawBitmap(draw, 0f, 0f, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+            dst.parentFile?.mkdirs()
+            dst.outputStream().use { o -> outBmp.compress(Bitmap.CompressFormat.JPEG, 95, o) }
+            dst.name
+        } catch (_: Throwable) {
+            dst.delete()
+            null
+        } finally {
+            runCatching { out?.recycle() }
+            runCatching { scaled?.recycle() }
+            runCatching { src?.recycle() }
+        }
+    }
+
     private fun writeCropped(loader: () -> Bitmap?, crop: CropSpec, outW: Int, outH: Int): String? {
         val dst = File(coverDir, newName("chapter_", "jpg"))
         var src: Bitmap? = null
         var out: Bitmap? = null
         return try {
             src = loader() ?: return null
-            val zoom = crop.zoom.coerceIn(1f, 5f)
             val outBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
             out = outBmp
             val canvas = Canvas(outBmp)
             canvas.drawColor(Color.WHITE)
-            val baseScale = maxOf(outW.toFloat() / src.width, outH.toFloat() / src.height)
+            val t = CropGeometry.centerCropTransform(src.width, src.height, outW, outH, crop.zoom, crop.panX, crop.panY)
             val m = android.graphics.Matrix()
-            m.postTranslate(outW / 2f + crop.panX * outW, outH / 2f + crop.panY * outH)
-            m.postScale(baseScale * zoom, baseScale * zoom)
-            m.postTranslate(-src.width / 2f, -src.height / 2f)
+            m.setScale(t.scale, t.scale)
+            m.postTranslate(t.translateX, t.translateY)
             canvas.drawBitmap(src, m, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
             dst.parentFile?.mkdirs()
             dst.outputStream().use { o -> outBmp.compress(Bitmap.CompressFormat.JPEG, 88, o) }
@@ -353,18 +421,28 @@ class ImageStore(private val context: Context) {
         }
     }
 
-    private fun writeCoverBitmap(bmp: Bitmap, dst: File): Boolean {
-        val rgb = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
+    /** 按原图比例写封面 JPEG：不放大；只有最长边超过 [maxSize] 才等比缩小。 */
+    private fun writeCoverBitmap(bmp: Bitmap, dst: File, maxSize: Int): Boolean {
+        val (w, h) = OriginalImageSizing.fitWithin(bmp.width, bmp.height, maxSize)
+        if (w <= 0 || h <= 0) return false
+        var scaled: Bitmap? = null
+        val rgb = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         return try {
+            val draw = if (w == bmp.width && h == bmp.height) {
+                bmp
+            } else {
+                Bitmap.createScaledBitmap(bmp, w, h, true).also { scaled = it }
+            }
             val canvas = Canvas(rgb)
             canvas.drawColor(Color.WHITE)
-            canvas.drawBitmap(bmp, 0f, 0f, null)
+            canvas.drawBitmap(draw, 0f, 0f, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
             dst.parentFile?.mkdirs()
-            dst.outputStream().use { out -> rgb.compress(Bitmap.CompressFormat.JPEG, 88, out) }
+            dst.outputStream().use { out -> rgb.compress(Bitmap.CompressFormat.JPEG, 92, out) }
         } catch (_: Throwable) {
             false
         } finally {
             runCatching { rgb.recycle() }
+            runCatching { scaled?.recycle() }
         }
     }
 

@@ -1,6 +1,7 @@
 package com.mancang.shelf.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,9 +39,14 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.mancang.shelf.data.ImageStore
 import com.mancang.shelf.util.BatchChapterCoverMatch
 import java.io.File
@@ -308,12 +314,20 @@ fun ExternalBookArtScreen(
                         Column(Modifier.padding(12.dp)) {
                             Text("书架封面（将替换）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
-                                art.displayName + " · 将按 1200px 竖版 3:4 规则保存",
+                                art.displayName + " · 将按原图比例保存（最长边超过 1200px 时等比缩小，不裁剪）",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Spacer(Modifier.height(8.dp))
-                            CoverImage(File(art.file.absolutePath), Modifier.height(150.dp).aspectRatio(0.75f))
+                            OriginalRatioImage(
+                                model = File(art.file.absolutePath),
+                                height = 150.dp,
+                                maxWidth = 260.dp,
+                                minWidth = 60.dp,
+                                knownSize = art.width.takeIf { it > 0 }?.let { it to art.height },
+                                contentDescription = "书架封面预览",
+                                shape = RoundedCornerShape(8.dp),
+                            )
                         }
                     }
                 }
@@ -330,12 +344,20 @@ fun ExternalBookArtScreen(
                         Column(Modifier.padding(12.dp)) {
                             Text("详情图（将替换）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
-                                art.displayName + " · 将按 2000px 横版 5:4 规则保存",
+                                art.displayName + " · 将按原图比例保存（最长边超过 2000px 时等比缩小，不裁剪）",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Spacer(Modifier.height(8.dp))
-                            CoverImage(File(art.file.absolutePath), Modifier.height(130.dp).aspectRatio(1.25f))
+                            OriginalRatioImage(
+                                model = File(art.file.absolutePath),
+                                height = 130.dp,
+                                maxWidth = 280.dp,
+                                minWidth = 60.dp,
+                                knownSize = art.width.takeIf { it > 0 }?.let { it to art.height },
+                                contentDescription = "详情图预览",
+                                shape = RoundedCornerShape(8.dp),
+                            )
                         }
                     }
                 }
@@ -358,6 +380,15 @@ fun ExternalBookArtScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Text(
+                            if (vm.request.cropMode == ImageStore.CropMode.COVER) {
+                                "保存模式：COVER — 3:4 居中裁剪为 480×640"
+                            } else {
+                                "保存模式：ORIGINAL（默认）— 原图比例不裁剪、不放大，最长边超过 1600px 才等比缩小"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
                 if (vm.chaptersLoading) {
@@ -379,7 +410,28 @@ fun ExternalBookArtScreen(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
                         ) {
                             Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                CoverImage(File(art.file.absolutePath), Modifier.width(42.dp).aspectRatio(0.75f))
+                                if (vm.request.cropMode == ImageStore.CropMode.COVER) {
+                                    Box(
+                                        Modifier.width(48.dp).aspectRatio(0.75f).clip(RoundedCornerShape(6.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    ) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(LocalContext.current).data(File(art.file.absolutePath)).crossfade(true).build(),
+                                            contentDescription = "章节缩略图预览",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                } else {
+                                    OriginalRatioImage(
+                                        model = File(art.file.absolutePath),
+                                        height = 48.dp,
+                                        maxWidth = 140.dp,
+                                        minWidth = 24.dp,
+                                        knownSize = art.width.takeIf { it > 0 }?.let { it to art.height },
+                                        contentDescription = "章节缩略图预览",
+                                    )
+                                }
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(

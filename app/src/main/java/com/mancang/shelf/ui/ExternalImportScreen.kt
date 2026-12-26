@@ -484,13 +484,13 @@ private fun ConfirmBody(
                                                 vm.preparedCoverPath?.let { path ->
                                                     Column {
                                                         CoverImage(File(path), Modifier.width(58.dp).aspectRatio(0.75f))
-                                                        Text("书架封面 3:4", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        Text("书架封面（原图比例）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                     }
                                                 }
                                                 vm.preparedDetailPath?.let { path ->
                                                     Column {
                                                         CoverImage(File(path), Modifier.width(96.dp).aspectRatio(1.25f))
-                                                        Text("详情图 5:4", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        Text("详情图（原图比例）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                     }
                                                 }
                                             }

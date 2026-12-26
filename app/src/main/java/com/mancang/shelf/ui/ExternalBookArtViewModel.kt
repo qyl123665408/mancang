@@ -14,6 +14,7 @@ import com.mancang.shelf.data.ComicCard
 import com.mancang.shelf.data.ExternalBookArtContract
 import com.mancang.shelf.data.ExternalBookArtScanner
 import com.mancang.shelf.data.ExternalImportContract
+import com.mancang.shelf.data.ImageStore
 import com.mancang.shelf.data.LibraryRepository
 import com.mancang.shelf.data.ScannedExternalArtFile
 import com.mancang.shelf.data.UserPreferences
@@ -231,6 +232,7 @@ class ExternalBookArtViewModel(
                     cover = cover?.let { ChapterCoverBatchSource.FromFile(it.file) },
                     detail = detail?.let { ChapterCoverBatchSource.FromFile(it.file) },
                     chapterCovers = items,
+                    chapterCrop = ImageStore.CropSpec(mode = request.cropMode),
                 )
             }
             saving = false

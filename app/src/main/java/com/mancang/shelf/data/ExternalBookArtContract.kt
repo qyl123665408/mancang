@@ -17,6 +17,8 @@ import android.net.Uri
  *    SELECT_BOOK=true 时不接受非空 BOOK_TITLE 并直接进入选择页；
  *  - 章节缩略图默认按图片文件名（第01话.jpg / 01.png / Chapter 1.webp / 章节名.jpg）匹配目标作品章节；
  *    也可传 CHAPTER_NUMBERS（int[]，数量必须等于章节缩略图数量，每项为正整数话号且不能重复），显式映射到目标作品对应话号；
+ *  - CROP_MODE（String，可选）：ORIGINAL（默认）原图比例保存，不裁不放大、仅最长边超过 1600px 等比缩小；
+ *    COVER 居中裁剪为 3:4（480×640）。书架封面 / 详情图始终按原图比例保存（仅超过 1200px / 2000px 等比缩小）；
  *  - 任一章节缩略图未匹配 / 冲突 / 图片损坏都会整笔拒绝，不做部分写入；应用内必须由用户确认后才调用同一原子保存方法；
  *  - 回执：STATUS / COVER_UPDATED / DETAIL_UPDATED / CHAPTER_COVER_COUNT / REQUEST_ID / MESSAGE。
  */
@@ -31,7 +33,11 @@ object ExternalBookArtContract {
     const val EXTRA_SELECT_BOOK = ExternalImportContract.PREFIX + "SELECT_BOOK"
     const val EXTRA_BOOK_TITLE = ExternalImportContract.EXTRA_BOOK_TITLE
     const val EXTRA_CHAPTER_NUMBERS = ExternalBatchAppendContract.EXTRA_CHAPTER_NUMBERS
+    const val EXTRA_CROP_MODE = ExternalImportContract.PREFIX + "CROP_MODE"
     const val EXTRA_REQUEST_ID = ExternalImportContract.EXTRA_REQUEST_ID
+
+    const val CROP_MODE_ORIGINAL = "ORIGINAL"
+    const val CROP_MODE_COVER = "COVER"
 
     const val EXTRA_COVER_UPDATED = ExternalImportContract.PREFIX + "COVER_UPDATED"
     const val EXTRA_DETAIL_UPDATED = ExternalImportContract.PREFIX + "DETAIL_UPDATED"
@@ -50,6 +56,8 @@ object ExternalBookArtContract {
         val bookTitle: String = "",
         val selectBookMode: Boolean = false,
         val requestId: String? = null,
+        /** 章节缩略图保存模式：缺省 ORIGINAL（原图比例）；COVER 为 3:4 居中裁剪（480×640） */
+        val cropMode: ImageStore.CropMode = ImageStore.CropMode.ORIGINAL,
     )
 
     data class ParseResult(
@@ -63,6 +71,24 @@ object ExternalBookArtContract {
         val numbers: List<Long>? = null,
         val error: String? = null,
     )
+
+    data class CropModeParse(
+        val mode: ImageStore.CropMode = ImageStore.CropMode.ORIGINAL,
+        val error: String? = null,
+    )
+
+    /** 解析可选 CROP_MODE：未提供默认 ORIGINAL；提供时仅接受字符串 ORIGINAL / COVER（忽略大小写和首尾空白）。 */
+    fun normalizeCropMode(present: Boolean, raw: Any?): CropModeParse {
+        if (!present) return CropModeParse(mode = ImageStore.CropMode.ORIGINAL)
+        if (raw !is String) return CropModeParse(error = "CROP_MODE 必须是字符串 ORIGINAL 或 COVER")
+        return when (raw.trim().uppercase()) {
+            CROP_MODE_ORIGINAL -> CropModeParse(mode = ImageStore.CropMode.ORIGINAL)
+            CROP_MODE_COVER -> CropModeParse(mode = ImageStore.CropMode.COVER)
+            else -> CropModeParse(
+                error = "CROP_MODE 仅支持 ORIGINAL（原图比例，默认）或 COVER（3:4 裁剪 480×640），收到：${raw.take(32)}",
+            )
+        }
+    }
 
     data class BookArtResult(
         val resultCode: Int,
@@ -207,6 +233,11 @@ object ExternalBookArtContract {
         val numbers = normalizeChapterNumbers(rawNumbers, thumbs.size)
         if (numbers.error != null) return bad(numbers.error)
 
+        val cropModePresent = intent.hasExtra(EXTRA_CROP_MODE)
+        val cropModeRaw = if (cropModePresent) intent.extras?.get(EXTRA_CROP_MODE) else null
+        val cropMode = normalizeCropMode(cropModePresent, cropModeRaw)
+        if (cropMode.error != null) return bad(cropMode.error)
+
         return ParseResult(
             request = Request(
                 coverUri = coverUri,
@@ -216,6 +247,7 @@ object ExternalBookArtContract {
                 bookTitle = targetDecision.bookTitle,
                 selectBookMode = targetDecision.mode == ExternalTargetSelectionMode.PICK_ONLY,
                 requestId = requestId,
+                cropMode = cropMode.mode,
             )
         )
     }

@@ -2,6 +2,7 @@ package com.mancang.shelf
 
 import com.mancang.shelf.data.ExternalBookArtContract
 import com.mancang.shelf.data.ExternalImportContract
+import com.mancang.shelf.data.ImageStore
 import com.mancang.shelf.util.BatchChapterCoverMatch.Chapter
 import com.mancang.shelf.util.BatchChapterCoverMatch.Status
 import com.mancang.shelf.util.ExternalBookArtMatcher
@@ -21,6 +22,9 @@ class ExternalBookArtContractTest {
         assertEquals("com.mancang.shelf.extra.HAS_DETAIL", ExternalBookArtContract.EXTRA_HAS_DETAIL)
         assertEquals(ExternalImportContract.PREFIX + "SELECT_BOOK", ExternalBookArtContract.EXTRA_SELECT_BOOK)
         assertEquals(ExternalImportContract.PREFIX + "CHAPTER_NUMBERS", ExternalBookArtContract.EXTRA_CHAPTER_NUMBERS)
+        assertEquals(ExternalImportContract.PREFIX + "CROP_MODE", ExternalBookArtContract.EXTRA_CROP_MODE)
+        assertEquals("ORIGINAL", ExternalBookArtContract.CROP_MODE_ORIGINAL)
+        assertEquals("COVER", ExternalBookArtContract.CROP_MODE_COVER)
         assertTrue(ExternalBookArtContract.ACTION_SET_ART_V4 != ExternalImportContract.ACTION_IMPORT_V1)
 
         val ok = ExternalBookArtContract.updated(true, true, 3, "req_1")
@@ -135,6 +139,32 @@ class ExternalBookArtContractTest {
         assertEquals(Status.DUPLICATE, matches[1].status)
         assertEquals(Status.MATCHED, matches[2].status)
         assertFalse(matches.all { it.status == Status.MATCHED })
+    }
+
+    @Test
+    fun cropModeDefaultsToOriginalAndAcceptsBothModes() {
+        assertEquals(ImageStore.CropMode.ORIGINAL, ExternalBookArtContract.Request().cropMode)
+
+        val absent = ExternalBookArtContract.normalizeCropMode(false, null)
+        assertNull(absent.error)
+        assertEquals(ImageStore.CropMode.ORIGINAL, absent.mode)
+
+        val original = ExternalBookArtContract.normalizeCropMode(true, " original ")
+        assertNull(original.error)
+        assertEquals(ImageStore.CropMode.ORIGINAL, original.mode)
+
+        val cover = ExternalBookArtContract.normalizeCropMode(true, "Cover")
+        assertNull(cover.error)
+        assertEquals(ImageStore.CropMode.COVER, cover.mode)
+
+        val bad = ExternalBookArtContract.normalizeCropMode(true, "STRETCH")
+        assertTrue(bad.error?.contains("ORIGINAL") == true)
+        assertTrue(bad.error?.contains("COVER") == true)
+
+        val nonString = ExternalBookArtContract.normalizeCropMode(true, 1)
+        assertNotNull(nonString.error)
+        val nullValue = ExternalBookArtContract.normalizeCropMode(true, null)
+        assertNotNull(nullValue.error)
     }
 
     @Test
