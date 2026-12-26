@@ -713,6 +713,14 @@ $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools
 
 ---
 
+## v3.53 发布核对（2026-12-26）
+
+- **源码推送**：`main` 提交 `75861da2c26bc392a1960d2310e2ee22c7f76e92`（Git Data API 共 168 个 blob：11 个上传、157 个复用；远端树 168 个 blob，大小 / 存在性 0 mismatch，无多余远端文件）包含 v3.53 源码、测试、全部文档、`release/mancang-v3.53.apk`、15 行 `release/SHA256SUMS.txt` 与 Pages 静态页；提交页 <https://github.com/qyl123665408/mancang/commit/75861da2c26bc392a1960d2310e2ee22c7f76e92>。
+- **GitHub Release**：Release id `498028023`，tag `v3.53`，标题「漫藏 v3.53 · 单话自动播放、全集选话与侧边快速滑块」，`draft=false` / `prerelease=false`，`published_at=2026-12-26T04:12:27Z`，目标提交 `75861da2c26bc392a1960d2310e2ee22c7f76e92`，<https://github.com/qyl123665408/mancang/releases/tag/v3.53>；`/releases/latest` 已指向 v3.53。
+- **Release 附件**：`mancang-v3.53.apk`（asset id `944380090`，30,236,178 字节，SHA-256 `5cd3112b2fe555b60448e4b34098ea81a724f713ee694c8741a952a5f372d232`）、`SHA256SUMS.txt`（asset id `944380869`，1287 字节，15 行，SHA-256 `9aabd5c48c1df55a0c801c5207adbc1c93b99c3aa991bef49a06c9e07313db41`）；APK 直链 `https://github.com/qyl123665408/mancang/releases/download/v3.53/mancang-v3.53.apk` 与 `SHA256SUMS.txt` 均已回下载并校验大小、SHA-256 与本地一致。
+- **GitHub Pages**：手动 `workflow_dispatch` 运行 `51895202535` 成功（<https://github.com/qyl123665408/mancang/actions/runs/51895202535>）；线上 `https://qyl123665408.github.io/mancang/version.json` 已更新为 `schemaVersion=1 / packageName=com.mancang.shelf / channel=stable / versionName=3.53.0 / versionCode=15 / tag=v3.53.0 / publishedAt=2026-12-26T04:12:27Z`（Pages 生成脚本对两段版本号的规范化结果，与此前版本先例一致）；站点首页 `https://qyl123665408.github.io/mancang/` 已含 v3.53 标识与更新说明。
+- **本地文档**：[`README.md`](README.md)、[`代码说明与功能文档.md`](代码说明与功能文档.md)（第 21 章，头部适用版本 v3.53）、[`site/index.html`](site/index.html)、[`release/SHA256SUMS.txt`](release/SHA256SUMS.txt) 均为 v3.53 最终内容；V1～V4 外部接口协议与对接说明未改。
+
 ## v3.5.0 发布核对（2026-12-23）
 
 - **源码推送**：`main` 提交 `cdee6011a838f648aed44bb01b82945c5472746c`（Git Data API 共 146 个 blob：28 个上传、118 个复用；远端树 183 条 / 146 个 blob，大小 / 存在性 0 mismatch，无多余远端文件）包含 v3.5.0 源码、测试、全部文档（含新增 V3 对接说明）、`release/mancang-v3.5.0.apk`、11 行 `release/SHA256SUMS.txt` 与 Pages 静态页；提交页 <https://github.com/qyl123665408/mancang/commit/cdee6011a838f648aed44bb01b82945c5472746c>。
