@@ -747,6 +747,16 @@ $env:ANDROID_HOME = "<Android SDK 路径>"   # platform 34 + build-tools
 
 ---
 
+## v3.54 发布核对（2026-12-26）
+
+- **源码推送**：`main` 提交 `f7eb41196a8b92127e4f1c516bf8b0eb1780a8c4`（Git Data API 共 171 个 blob：26 个上传、145 个复用；远端树 171 个 blob，大小 / 存在性 0 mismatch，无多余远端文件）包含 v3.54 源码、测试、全部文档、`release/mancang-v3.54.apk`、16 行 `release/SHA256SUMS.txt` 与 Pages 静态页；提交页 <https://github.com/qyl123665408/mancang/commit/f7eb41196a8b92127e4f1c516bf8b0eb1780a8c4>。
+- **GitHub Release**：Release id `498242759`，tag `v3.54`，标题「漫藏 v3.54 · 原图比例优先、章节列表自适应与 V4 CROP_MODE」，`draft=false` / `prerelease=false`，`published_at=2026-12-26T09:26:47Z`，目标提交 `f7eb41196a8b92127e4f1c516bf8b0eb1780a8c4`，<https://github.com/qyl123665408/mancang/releases/tag/v3.54>；`/releases/latest` 已指向 v3.54。
+- **Release 附件**：`mancang-v3.54.apk`（asset id `945563485`，30,252,558 字节，SHA-256 `95e9a3b6acaced09892990cfb3c2281a5341e1f52969a4f96305cf32da5ba7de`）、`SHA256SUMS.txt`（asset id `945564413`，1372 字节，16 行，SHA-256 `361d0ff8c720faa6a1d4cb977734c293507e3452712247150f2f166d6d76c8a0`）；APK 直链 `https://github.com/qyl123665408/mancang/releases/download/v3.54/mancang-v3.54.apk` 与 `SHA256SUMS.txt` 均已回下载并校验大小、SHA-256 与本地一致。
+- **GitHub Pages**：手动 `workflow_dispatch` 运行 `51928183802` 成功（<https://github.com/qyl123665408/mancang/actions/runs/51928183802>）；线上 `https://qyl123665408.github.io/mancang/version.json` 已更新为 `schemaVersion=1 / packageName=com.mancang.shelf / channel=stable / versionName=3.54.0 / versionCode=16 / tag=v3.54.0 / publishedAt=2026-12-26T09:26:47Z`（Pages 生成脚本对两段版本号的规范化结果，与此前版本先例一致）；站点首页 `https://qyl123665408.github.io/mancang/` 已含 v3.54 标识与更新说明。
+- **本地文档**：[`README.md`](README.md)、[`代码说明与功能文档.md`](代码说明与功能文档.md)（第 22 章，头部适用版本 v3.54）、[`docs/漫藏设置封面详情图与章节缩略图接口V4对接说明.md`](docs/漫藏设置封面详情图与章节缩略图接口V4对接说明.md)（`CROP_MODE` 与第 12 节）、[`docs/漫藏多话与多ZIP导入对接说明.md`](docs/漫藏多话与多ZIP导入对接说明.md)、[`site/index.html`](site/index.html)、[`release/SHA256SUMS.txt`](release/SHA256SUMS.txt) 均为 v3.54 最终内容；V1～V3 外部接口协议未改。
+
+---
+
 ## v3.53 发布核对（2026-12-26）
 
 - **源码推送**：`main` 提交 `75861da2c26bc392a1960d2310e2ee22c7f76e92`（Git Data API 共 168 个 blob：11 个上传、157 个复用；远端树 168 个 blob，大小 / 存在性 0 mismatch，无多余远端文件）包含 v3.53 源码、测试、全部文档、`release/mancang-v3.53.apk`、15 行 `release/SHA256SUMS.txt` 与 Pages 静态页；提交页 <https://github.com/qyl123665408/mancang/commit/75861da2c26bc392a1960d2310e2ee22c7f76e92>。
