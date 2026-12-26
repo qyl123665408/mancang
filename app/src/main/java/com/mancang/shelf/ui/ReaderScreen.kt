@@ -18,6 +18,8 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,12 +63,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -81,15 +85,19 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
@@ -100,6 +108,7 @@ import com.mancang.shelf.data.LibraryRepository
 import com.mancang.shelf.data.PageEntity
 import com.mancang.shelf.data.ReadState
 import com.mancang.shelf.data.StartPosition
+import com.mancang.shelf.util.ReaderAutoScroll
 import com.mancang.shelf.util.ReaderItem
 import com.mancang.shelf.util.ReaderProgressPoint
 import com.mancang.shelf.util.buildReaderItems
@@ -142,6 +151,7 @@ fun ReaderScreen(
     val prefs = repo.prefs
     val bgValue by prefs.readerBackground.collectAsStateWithLifecycle()
     val bgColor = readerBgColor(bgValue)
+    val speedDpPerSec by prefs.autoReadSpeed.collectAsStateWithLifecycle()
     val initialUiVisible = remember { !prefs.readerStartImmersive.value }
 
     var chapterId by remember { mutableStateOf(initialChapterId) }
@@ -193,6 +203,8 @@ fun ReaderScreen(
                     repo = repo,
                     onBack = onBack,
                     onSwitchChapter = { chapterId = it },
+                    speedDpPerSec = speedDpPerSec,
+                    onSpeedChange = { prefs.setAutoReadSpeed(it) },
                 )
             }
         }
@@ -213,6 +225,8 @@ private fun ReaderContent(
     repo: LibraryRepository,
     onBack: () -> Unit,
     onSwitchChapter: (Long) -> Unit,
+    speedDpPerSec: Int,
+    onSpeedChange: (Int) -> Unit,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -239,7 +253,15 @@ private fun ReaderContent(
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var lastPageState by remember { mutableStateOf(PageLoadState.LOADING) }
+    // 3.53：单话自动播放（与全集阅读共用同一个速度偏好 1～1000 dp/s）
+    var autoPlaying by remember { mutableStateOf(false) }
+    var showSpeedDialog by remember { mutableStateOf(false) }
+    val pageStatesByKey = remember { mutableStateMapOf<String, PageLoadState>() }
+    val dragged by listState.interactionSource.collectIsDraggedAsState()
+    val atEnd by remember(listState, items) { derivedStateOf { !listState.canScrollForward } }
     val viewportPx = boxSize.height.toFloat()
+
+    fun itemKeyFor(it: ReaderItem): String = "${pages[it.pageIndex].id}-${it.tileIndex}"
 
     // 2.1：上一话 / 下一话按作者顺序查找最近的非空章节（跳过空章节）
     val chapterIdx = chapters.indexOfFirst { it.chapter.id == chapterId }
@@ -309,6 +331,96 @@ private fun ReaderContent(
         }
     }
 
+    // 3.53：用户拖动列表 / 双指缩放 / 窗口宽度变化 / 切后台时立即暂停自动播放并保存位置
+    LaunchedEffect(dragged) {
+        if (dragged && autoPlaying) {
+            autoPlaying = false
+            savePoint(currentPoint())
+        }
+    }
+    LaunchedEffect(zoom) {
+        if (zoom > 1f && autoPlaying) {
+            autoPlaying = false
+            savePoint(currentPoint())
+        }
+    }
+    LaunchedEffect(screenWidthPx) {
+        if (autoPlaying) {
+            autoPlaying = false
+            savePoint(currentPoint())
+        }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, items, pages, viewportPx) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && autoPlaying) {
+                autoPlaying = false
+                savePoint(currentPoint())
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    // 自动播放期间限频约每 1 秒保存一次进度；停下 250ms 的普通保存会被连续滚动不断重置
+    LaunchedEffect(autoPlaying, items, pages, viewportPx) {
+        if (!autoPlaying) return@LaunchedEffect
+        while (autoPlaying) {
+            delay(1000)
+            savePoint(currentPoint())
+        }
+    }
+
+    // 3.53：单话自动滚动循环——与全集相同，固定速度向下，逐帧按真实经过时间并截断单帧上限、保留不足 1px 余量
+    LaunchedEffect(autoPlaying, speedDpPerSec, items, pages, screenWidthPx) {
+        if (!autoPlaying) return@LaunchedEffect
+        var lastFrame = 0L
+        var remainder = 0.0
+        while (autoPlaying) {
+            val now = withFrameNanos { it }
+            if (lastFrame == 0L) {
+                lastFrame = now
+                continue
+            }
+            val elapsedMs = (now - lastFrame) / 1_000_000L
+            lastFrame = now
+            val adv = ReaderAutoScroll.advance(remainder, elapsedMs, speedDpPerSec, density.density)
+            remainder = adv.remainderPx
+            if (adv.pixels > 0) {
+                if (!listState.canScrollForward) {
+                    autoPlaying = false
+                    savePoint(currentPoint())
+                    break
+                }
+                val consumed = listState.scrollBy(adv.pixels.toFloat())
+                if (consumed < adv.pixels.toFloat() && !listState.canScrollForward) {
+                    autoPlaying = false
+                    savePoint(currentPoint())
+                    break
+                }
+            }
+        }
+    }
+
+    // 3.53：自动播放遇到可见失败页（占位 + 重试）立即暂停停在原位，不快速滚过错误页
+    LaunchedEffect(autoPlaying, items, pages) {
+        if (!autoPlaying) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val first = info.visibleItemsInfo.firstOrNull()?.index ?: -1
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            if (first < 0 || last < first) false else (first..last).any { idx ->
+                val it = items.getOrNull(idx) ?: return@any false
+                pageStatesByKey[itemKeyFor(it)] == PageLoadState.FAILED
+            }
+        }.distinctUntilChanged().collect { hasFailed ->
+            if (hasFailed && autoPlaying) {
+                autoPlaying = false
+                savePoint(currentPoint())
+            }
+        }
+    }
+
     // 「已读」：最后一张图加载正常，且（可滚动距离内已滚到底 或 正文不足一屏已成功显示）
     LaunchedEffect(listState, items, pages, viewportPx, lastPageState) {
         if (viewportPx <= 0f) return@LaunchedEffect
@@ -344,6 +456,16 @@ private fun ReaderContent(
             val ty = (h / 2f - pos.y * s).coerceIn(h - h * s, 0f)
             zoom = s
             pan = Offset(tx, ty)
+        }
+    }
+
+    fun togglePlay() {
+        if (autoPlaying) {
+            autoPlaying = false
+            savePoint(currentPoint())
+        } else {
+            if (atEnd) return
+            autoPlaying = true
         }
     }
 
@@ -415,8 +537,9 @@ private fun ReaderContent(
                     clip = true
                 },
         ) {
-            itemsIndexed(items, key = { _, it -> "${pages[it.pageIndex].id}-${it.tileIndex}" }) { _, item ->
+            itemsIndexed(items, key = { _, it -> itemKeyFor(it) }) { _, item ->
                 // 3.1：话内所有图片（含超长图分区与相邻页）直接首尾相接，不插入任何间距，做到 0px 无缝衔接。
+                val isLastItem = item.pageIndex == pages.lastIndex && item.tileIndex == item.tileCount - 1
                 ReaderItemView(
                     page = pages[item.pageIndex],
                     item = item,
@@ -424,7 +547,12 @@ private fun ReaderContent(
                     bgColor = bgColor,
                     imageStore = imageStore,
                     isLastPage = item.pageIndex == pages.lastIndex,
-                    onLastPageState = { st -> lastPageState = st },
+                    // 3.53：单话自动播放需要监听所有可见项加载状态（失败页立即暂停）
+                    reportStateAlways = true,
+                    onLastPageState = { st ->
+                        pageStatesByKey[itemKeyFor(item)] = st
+                        if (isLastItem) lastPageState = st
+                    },
                 )
             }
             item(key = "reader-end") {
@@ -466,16 +594,50 @@ private fun ReaderContent(
             }
         }
 
-        // 底部进度条（0%..100%，与书架百分比、滑块反算共用同一规则）
+        // 底部进度条（0%..100%，与书架百分比、滑块反算共用同一规则）+ 3.53 单话自动播放控制
         AnimatedVisibility(visible = uiVisible, modifier = Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
             Column(
                 Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.72f)).padding(bottom = with(density) { barBottomInset.toDp() }).padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { togglePlay() }, enabled = !(atEnd && !autoPlaying)) {
+                        Text(
+                            if (autoPlaying) "⏸" else "▶",
+                            fontSize = 20.sp,
+                            color = if (atEnd && !autoPlaying) Color.White.copy(alpha = 0.3f) else Color.White,
+                        )
+                    }
+                    Text(
+                        when {
+                            autoPlaying -> "自动播放中"
+                            atEnd -> "已到本话末尾"
+                            else -> "自动播放"
+                        },
+                        color = if (atEnd && !autoPlaying) Color(0xFFFFB74D) else Color.White.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { showSpeedDialog = true }) {
+                        Text(
+                            "速度：" + ReaderAutoScroll.speedLabel(speedDpPerSec),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("进度", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall)
                     Slider(
                         value = displayPercent,
-                        onValueChange = { sliderValue = it.coerceIn(0f, 1f) },
+                        onValueChange = {
+                            if (autoPlaying) {
+                                autoPlaying = false
+                                savePoint(currentPoint())
+                            }
+                            sliderValue = it.coerceIn(0f, 1f)
+                        },
                         onValueChangeFinished = {
                             val pct = sliderValue.coerceIn(0f, 1f)
                             sliderValue = -1f
@@ -500,6 +662,17 @@ private fun ReaderContent(
                 }
             }
         }
+    }
+
+    if (showSpeedDialog) {
+        SpeedDialog(
+            current = speedDpPerSec,
+            onDismiss = { showSpeedDialog = false },
+            onConfirm = {
+                onSpeedChange(it)
+                showSpeedDialog = false
+            },
+        )
     }
 
     if (showCatalog) {

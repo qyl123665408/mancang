@@ -2,42 +2,44 @@ package com.mancang.shelf.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -53,12 +55,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -73,8 +77,11 @@ import com.mancang.shelf.util.ReaderAutoScroll
 import com.mancang.shelf.util.buildFullReaderLayout
 import com.mancang.shelf.util.fullChapterReachedEnd
 import com.mancang.shelf.util.fullReaderPoint
+import com.mancang.shelf.util.fullReaderScrubTarget
 import com.mancang.shelf.util.fullReaderTargetForChapter
+import com.mancang.shelf.util.fullReaderTargetForChapterIndex
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -160,6 +167,7 @@ fun FullReaderScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FullReaderContent(
     comicId: Long,
@@ -182,6 +190,11 @@ private fun FullReaderContent(
     var autoPlaying by remember { mutableStateOf(false) }
     var interacted by remember { mutableStateOf(false) }
     var showSpeedDialog by remember { mutableStateOf(false) }
+    // 3.53：选择从哪一话开始播放；右侧快速滑块（手指按住/推动才出现）
+    var showChapterPicker by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableStateOf<Float?>(null) }
+    var scrubLabel by remember { mutableStateOf("") }
+    var scrubJob by remember { mutableStateOf<Job?>(null) }
     val lastPageStates = remember { mutableStateMapOf<Long, PageLoadState>() }
     // 每个可见列表项（含非末页、长图分区）的加载状态：播放遇到失败页立即暂停
     val pageStatesByKey = remember { mutableStateMapOf<String, PageLoadState>() }
@@ -217,6 +230,16 @@ private fun FullReaderContent(
     fun leave() {
         stopAndSave()
         onBack()
+    }
+
+    // 3.53：侧边快速滑块按全篇显示高度比例定位；拖动开始即暂停自动播放，避免与固定速度滚动打架
+    fun scrubToFraction(rawFraction: Float) {
+        val f = rawFraction.coerceIn(0f, 1f)
+        scrubFraction = f
+        val target = fullReaderScrubTarget(layout, f, screenWidthPx, viewportPx.toFloat()) ?: return
+        scrubLabel = "${target.chapterTitle} · 全篇 ${(f * 100).roundToInt()}%"
+        scrubJob?.cancel()
+        scrubJob = scope.launch { listState.scrollToItem(target.itemIndex, target.offsetPx) }
     }
 
     BackHandler { leave() }
@@ -420,11 +443,18 @@ private fun FullReaderContent(
                                 val target = fullReaderTargetForChapter(layout, prog.chapterId, start.pageIndex, start.pageOffsetRatio, screenWidthPx) ?: return@launch
                                 autoPlaying = false
                                 interacted = true
+                                scrubJob?.cancel()
                                 listState.scrollToItem(target.first, target.second)
                                 savePoint(currentPoint())
                             }
                         }) { Text("继续上次", color = Color(0xFFFFB74D), fontWeight = FontWeight.SemiBold) }
                     }
+                    TextButton(
+                        onClick = {
+                            stopAndSave()
+                            showChapterPicker = true
+                        },
+                    ) { Text("选话", color = Color.White, fontWeight = FontWeight.SemiBold) }
                 }
             }
         },
@@ -495,8 +525,142 @@ private fun FullReaderContent(
                     )
                 }
             }
+
+            // 3.53：右侧快速滑块——手指在右边缘按住/推动时出现滑块，按全篇显示高度比例大跨度定位
+            val sf = scrubFraction
+            if (sf != null) {
+                val vh = viewportPx.toFloat().coerceAtLeast(1f)
+                val padPx = with(density) { 24.dp.toPx() }
+                val usable = (vh - padPx * 2f).coerceAtLeast(1f)
+                val thumbHPx = with(density) { 44.dp.toPx() }
+                val thumbTop = (padPx + usable * sf - thumbHPx / 2f).coerceIn(0f, (vh - thumbHPx).coerceAtLeast(0f))
+                Box(
+                    Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                        .padding(top = 24.dp, bottom = 24.dp, end = 13.dp)
+                        .width(4.dp)
+                        .background(Color.White.copy(alpha = 0.32f), RoundedCornerShape(2.dp)),
+                )
+                Surface(
+                    modifier = Modifier.align(Alignment.TopEnd)
+                        .offset { IntOffset(0, (thumbTop - 8.dp.toPx()).roundToInt().coerceAtLeast(0)) }
+                        .padding(end = 40.dp),
+                    color = Color.Black.copy(alpha = 0.84f),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text(
+                        scrubLabel,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 240.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+                Box(
+                    Modifier.align(Alignment.TopEnd)
+                        .offset { IntOffset(0, thumbTop.roundToInt()) }
+                        .padding(end = 4.dp)
+                        .width(22.dp)
+                        .height(44.dp)
+                        .background(Color(0xFFFFB74D), RoundedCornerShape(11.dp)),
+                ) {
+                    Box(
+                        Modifier.align(Alignment.Center).width(2.dp).height(18.dp)
+                            .background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(1.dp)),
+                    )
+                }
+            }
+            Box(
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(34.dp)
+                    .pointerInput(layout, screenWidthPx, viewportPx) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            if (autoPlaying) {
+                                autoPlaying = false
+                                savePoint(currentPoint())
+                            }
+                            interacted = true
+                            val pad = 24.dp.toPx()
+                            val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                            fun fractionAt(y: Float): Float = ((y - pad) / usable).coerceIn(0f, 1f)
+                            scrubToFraction(fractionAt(down.position.y))
+                            val pointerId = down.id
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                change.consume()
+                                if (!change.pressed) break
+                                scrubToFraction(fractionAt(change.position.y))
+                            }
+                            scrubFraction = null
+                        }
+                    },
+            )
         }
     }
+
+    if (showChapterPicker) {
+        val currentChapterIndex = if (currentChapter == null) -1 else layout.chapters.indexOfFirst { it.chapterId == currentChapter.chapterId }
+        ModalBottomSheet(
+            onDismissRequest = { showChapterPicker = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Text(
+                "选择从哪一话开始播放",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            )
+            Text(
+                "点选后跳到该话开头并立即开始自动播放",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            )
+            LazyColumn(Modifier.navigationBarsPadding().padding(top = 4.dp, bottom = 12.dp)) {
+                itemsIndexed(layout.chapters, key = { _, ch -> ch.chapterId }) { idx, ch ->
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                ch.title,
+                                fontWeight = if (idx == currentChapterIndex) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        supportingContent = {
+                            Text(
+                                "第 ${idx + 1} / ${layout.chapters.size} 话 · ${ch.pages.size} 张",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        trailingContent = {
+                            if (idx == currentChapterIndex) {
+                                Text("当前", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                        },
+                        modifier = Modifier.clickable {
+                            val target = fullReaderTargetForChapterIndex(layout, idx) ?: return@clickable
+                            showChapterPicker = false
+                            autoPlaying = false
+                            interacted = true
+                            scrubFraction = null
+                            scrubJob?.cancel()
+                            scope.launch {
+                                listState.scrollToItem(target.first, target.second)
+                                savePoint(currentPoint())
+                                // 无条件进入播放：首帧布局刷新后若已在全集末尾，自动滚动循环会自行停止
+                                autoPlaying = true
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+
     if (showSpeedDialog) {
         SpeedDialog(
             current = speedDpPerSec,
@@ -507,74 +671,4 @@ private fun FullReaderContent(
             },
         )
     }
-}
-
-/** 3.5：自动播放速度设置对话框——可拖动滑杆、输入 1～1000 的任意整数（最高 1000 dp/s）或选择快捷预设。 */
-@Composable
-private fun SpeedDialog(
-    current: Int,
-    onDismiss: () -> Unit,
-    onConfirm: (Int) -> Unit,
-) {
-    var text by remember(current) { mutableStateOf(current.toString()) }
-    val parsed = text.trim().toIntOrNull()
-    val valid = parsed != null && parsed in ReaderAutoScroll.MIN_SPEED_DP_PER_SEC..ReaderAutoScroll.MAX_SPEED_DP_PER_SEC
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("播放速度") },
-        text = {
-            Column(Modifier.fillMaxWidth()) {
-                Text(
-                    "可自定义 ${ReaderAutoScroll.MIN_SPEED_DP_PER_SEC}～${ReaderAutoScroll.MAX_SPEED_DP_PER_SEC} dp/s（最高 1000），数值越大滚动越快。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { raw -> text = raw.filter { it.isDigit() }.take(4) },
-                    label = { Text("速度（dp/s）") },
-                    singleLine = true,
-                    isError = !valid,
-                    supportingText = {
-                        Text(if (valid) "当前设置：$parsed dp/s" else "请输入 1～1000 的整数")
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Slider(
-                    value = (parsed?.takeIf { valid } ?: current).toFloat().coerceIn(
-                        ReaderAutoScroll.MIN_SPEED_DP_PER_SEC.toFloat(),
-                        ReaderAutoScroll.MAX_SPEED_DP_PER_SEC.toFloat(),
-                    ),
-                    onValueChange = { v -> text = v.roundToInt().coerceIn(ReaderAutoScroll.MIN_SPEED_DP_PER_SEC, ReaderAutoScroll.MAX_SPEED_DP_PER_SEC).toString() },
-                    valueRange = ReaderAutoScroll.MIN_SPEED_DP_PER_SEC.toFloat()..ReaderAutoScroll.MAX_SPEED_DP_PER_SEC.toFloat(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(4.dp))
-                Text("快捷预设", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(4.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(ReaderAutoScroll.PRESET_SPEEDS) { preset ->
-                        val selected = valid && parsed == preset
-                        OutlinedButton(
-                            onClick = { text = preset.toString() },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        ) {
-                            Text("$preset" + if (selected) " ✓" else "", maxLines = 1)
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { parsed?.takeIf { valid }?.let { onConfirm(it) } },
-                enabled = valid,
-            ) { Text("确定") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
 }

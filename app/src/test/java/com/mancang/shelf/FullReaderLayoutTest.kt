@@ -5,8 +5,11 @@ import com.mancang.shelf.util.FullChapter
 import com.mancang.shelf.util.ReaderAutoScroll
 import com.mancang.shelf.util.buildFullReaderLayout
 import com.mancang.shelf.util.fullChapterReachedEnd
+import com.mancang.shelf.util.fullReaderPercent
 import com.mancang.shelf.util.fullReaderPoint
+import com.mancang.shelf.util.fullReaderScrubTarget
 import com.mancang.shelf.util.fullReaderTargetForChapter
+import com.mancang.shelf.util.fullReaderTargetForChapterIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -104,6 +107,57 @@ class FullReaderLayoutTest {
         val bottom = fullReaderPoint(layout, last, 400, 800, 1200f)!!
         // 第 4 页顶部在 4800，项内偏移 400 → scrolled=5200，viewport=1200，scrollable=5200 → 已到末尾
         assertTrue(fullChapterReachedEnd(bottom, true))
+    }
+
+    @Test fun chapterIndexStartTargetMapsToFirstItemOfThatChapter() {
+        val layout = buildFullReaderLayout(chapters())
+        assertEquals(0 to 0, fullReaderTargetForChapterIndex(layout, 0))
+        assertEquals(2 to 0, fullReaderTargetForChapterIndex(layout, 1))
+        assertNull(fullReaderTargetForChapterIndex(layout, -1))
+        assertNull(fullReaderTargetForChapterIndex(layout, 2))
+    }
+
+    @Test fun sideScrubberMapsFractionToGlobalHeightAndPercentRoundTrips() {
+        // 三张图高度：1200 / 1600 / 1200 = 4000；视窗 1000 → 可滚动 3000
+        val layout = buildFullReaderLayout(chapters())
+        val top = fullReaderScrubTarget(layout, 0f, 800, 1000f)!!
+        assertEquals(0, top.itemIndex)
+        assertEquals(0, top.offsetPx)
+        assertEquals(0, top.chapterIndex)
+        assertEquals("第1话", top.chapterTitle)
+        assertEquals(0f, fullReaderPercent(layout, 0, 0, 800, 1000f), 1e-4f)
+
+        val mid = fullReaderScrubTarget(layout, 0.5f, 800, 1000f)!!
+        assertEquals(1, mid.itemIndex) // 1500px 落在第 2 项（1200..2800）
+        assertEquals(300, mid.offsetPx)
+        assertEquals(0, mid.chapterIndex)
+        assertEquals("第1话", mid.chapterTitle)
+        assertEquals(0.5f, fullReaderPercent(layout, mid.itemIndex, mid.offsetPx, 800, 1000f), 1e-3f)
+
+        val end = fullReaderScrubTarget(layout, 1f, 800, 1000f)!!
+        assertEquals(2, end.itemIndex) // 3000px 落在第 3 话第 1 页，项内 200
+        assertEquals(200, end.offsetPx)
+        assertEquals(1, end.chapterIndex)
+        assertEquals("第3话", end.chapterTitle)
+        assertEquals(1f, fullReaderPercent(layout, end.itemIndex, end.offsetPx, 800, 1000f), 1e-3f)
+    }
+
+    @Test fun sideScrubberClampsAndHandlesShortOrEmptyLayout() {
+        val layout = buildFullReaderLayout(chapters())
+        // 越界比例夹紧到 0..1
+        val down = fullReaderScrubTarget(layout, 2f, 800, 1000f)!!
+        val up = fullReaderScrubTarget(layout, -1f, 800, 1000f)!!
+        assertEquals(2, down.itemIndex)
+        assertEquals(0, up.itemIndex)
+        assertNull(fullReaderScrubTarget(layout, 0.5f, 800, 0f))
+        assertNull(fullReaderScrubTarget(buildFullReaderLayout(emptyList()), 0.5f, 800, 1000f))
+
+        // 正文不足一屏：不能滚动，滑块停在顶部
+        val short = buildFullReaderLayout(listOf(FullChapter(1L, "短章", listOf(page(1, 800, 600)))))
+        val t = fullReaderScrubTarget(short, 0.8f, 800, 1200f)!!
+        assertEquals(0, t.itemIndex)
+        assertEquals(0, t.offsetPx)
+        assertEquals(0f, fullReaderPercent(short, 0, 0, 800, 1200f), 1e-6f)
     }
 }
 

@@ -1,6 +1,7 @@
 package com.mancang.shelf.util
 
 import com.mancang.shelf.data.PageEntity
+import kotlin.math.roundToInt
 
 /**
  * 3.4 全集连续阅读排版（纯 JVM，可单测）：
@@ -133,4 +134,93 @@ fun fullChapterReachedEnd(point: FullReaderPoint, chapterLaidOut: Boolean): Bool
     val local = point.local
     if (local.scrollablePx <= 0f) return chapterLaidOut
     return readerReachedContentEnd(local)
+}
+
+/** 3.53：选话起始定位——返回某话第一项在全集列表中的（列表项下标, 项内偏移 0）；越界返回 null。 */
+fun fullReaderTargetForChapterIndex(layout: FullReaderLayout, chapterIndex: Int): Pair<Int, Int>? {
+    if (chapterIndex !in layout.chapterItemStart.indices) return null
+    return layout.chapterItemStart[chapterIndex] to 0
+}
+
+/** 3.53：侧边快速滑块拖动结果——全局列表项目标、所属章节与本话/全篇定位信息。 */
+data class FullReaderScrubTarget(
+    val itemIndex: Int,
+    val offsetPx: Int,
+    val chapterIndex: Int,
+    val chapterTitle: String,
+)
+
+/** 全集内某一项（普通页或超长图分区）按屏宽显示的像素高度。 */
+private fun fullItemHeightPx(layout: FullReaderLayout, itemIndex: Int, screenWidthPx: Int): Float {
+    val fi = layout.items[itemIndex]
+    val ch = layout.chapters[fi.chapterIndex]
+    val page = ch.pages[fi.pageIndex]
+    return (screenWidthPx.coerceAtLeast(1) * pageHeightRatio(page) * fi.item.heightFraction).coerceAtLeast(1f)
+}
+
+private fun fullReaderTotalAndScrollablePx(
+    layout: FullReaderLayout,
+    screenWidthPx: Int,
+    viewportPx: Float,
+): Pair<Float, Float> {
+    var total = 0f
+    for (i in layout.items.indices) total += fullItemHeightPx(layout, i, screenWidthPx)
+    val scrollable = (total - viewportPx).coerceAtLeast(0f)
+    return total to scrollable
+}
+
+/**
+ * 3.53：当前全集滚动位置 → 全篇百分比（0..1），按全篇显示高度与「总高 − 视窗高」统一换算，
+ * 与侧边快速滑块共用同一比例；正文不足一屏时返回 0。
+ */
+fun fullReaderPercent(
+    layout: FullReaderLayout,
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    screenWidthPx: Int,
+    viewportPx: Float,
+): Float {
+    if (layout.isEmpty || viewportPx <= 0f || screenWidthPx <= 0) return 0f
+    val (_, scrollable) = fullReaderTotalAndScrollablePx(layout, screenWidthPx, viewportPx)
+    if (scrollable <= 0f) return 0f
+    val idx = firstVisibleItemIndex.coerceIn(0, layout.items.lastIndex)
+    var before = 0f
+    for (i in 0 until idx) before += fullItemHeightPx(layout, i, screenWidthPx)
+    val itemH = fullItemHeightPx(layout, idx, screenWidthPx)
+    val within = firstVisibleItemScrollOffset.coerceIn(0, itemH.toInt().coerceAtLeast(0)).toFloat()
+    return ((before + within) / scrollable).coerceIn(0f, 1f)
+}
+
+/**
+ * 3.53：侧边快速滑块比例（0..1）→ 全集列表目标（列表项下标, 项内像素偏移）。
+ * 按全篇累计显示高度换算，拖动滑块可大跨度向下定位；空全集或视窗非法返回 null。
+ */
+fun fullReaderScrubTarget(
+    layout: FullReaderLayout,
+    fraction: Float,
+    screenWidthPx: Int,
+    viewportPx: Float,
+): FullReaderScrubTarget? {
+    if (layout.isEmpty || viewportPx <= 0f || screenWidthPx <= 0) return null
+    val (_, scrollable) = fullReaderTotalAndScrollablePx(layout, screenWidthPx, viewportPx)
+    val target = fraction.coerceIn(0f, 1f) * scrollable
+    var acc = 0f
+    var itemIndex = layout.items.lastIndex
+    var within = 0f
+    for (i in layout.items.indices) {
+        val h = fullItemHeightPx(layout, i, screenWidthPx)
+        if (target < acc + h || i == layout.items.lastIndex) {
+            itemIndex = i
+            within = (target - acc).coerceIn(0f, h)
+            break
+        }
+        acc += h
+    }
+    val fi = layout.items[itemIndex]
+    return FullReaderScrubTarget(
+        itemIndex = itemIndex,
+        offsetPx = within.roundToInt().coerceAtLeast(0),
+        chapterIndex = fi.chapterIndex,
+        chapterTitle = fi.chapterTitle,
+    )
 }
